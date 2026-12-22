@@ -679,7 +679,8 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
                         <button
                           disabled={
                             !batch.length ||
-                            (model === "cloud" && !cloud.linked)
+                            (model === "cloud" &&
+                              (!cloud.linked || !!cloud.retryAt))
                           }
                           onClick={() => void suggest(batch)}
                         >
@@ -704,7 +705,12 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
                           </ol>
                         </details>
                       )}
-                      <details open={model === "cloud" && !cloud.linked}>
+                      <details
+                        open={
+                          model === "cloud" &&
+                          (!cloud.linked || !!cloud.retryAt || cloud.alternate)
+                        }
+                      >
                         <summary>Model options</summary>
                         <ModelPicker model={model} change={pick} />
                       </details>

@@ -8,10 +8,54 @@ import {
   connecting,
   disconnectCloud,
   refreshCloud,
+  checkQuota,
+  retryTime,
 } from "@/lib/engine";
 
 export function useCloud() {
   return useSyncExternalStore(subscribeAI, cloudSnapshot, serverSnapshot);
+}
+export function CloudAllowance() {
+  const { quota, checking, quotaNotice, retryAt, alternate } = useCloud();
+  return (
+    <div className="cloudAllowance">
+      <div className="row between wrap">
+        <strong>
+          {quota && quota.resetAt > Date.now()
+            ? quota.remaining +
+              " of " +
+              quota.limit +
+              " free requests left today"
+            : "Daily allowance"}
+        </strong>
+        <button
+          type="button"
+          onClick={() => void checkQuota()}
+          disabled={checking}
+        >
+          {checking ? "Checking…" : "Check free requests"}
+        </button>
+      </div>
+      {quota && quota.resetAt > Date.now() && (
+        <small>
+          Shared across free models. Resets at {retryTime(quota.resetAt)} in
+          your local time.
+        </small>
+      )}
+      {retryAt > 0 && (
+        <small role="status">
+          Cloud requests paused until {retryTime(retryAt)}. Local AI is
+          available.
+        </small>
+      )}
+      {alternate && !retryAt && (
+        <small role="status">
+          Your next request will use a different set of free models.
+        </small>
+      )}
+      {quotaNotice && <small role="status">{quotaNotice}</small>}
+    </div>
+  );
 }
 export function CloudConnection({ disabled }: { disabled?: boolean }) {
   const { linked, connecting: waiting, notice, model } = useCloud();
@@ -33,6 +77,7 @@ export function CloudConnection({ disabled }: { disabled?: boolean }) {
         you choose to share. They may retain or train on this text. Avoid
         private details.
       </small>
+      {linked && <CloudAllowance />}
       {linked && model && <small>Last model · {model}</small>}
       <div className="row wrap">
         {linked ? (

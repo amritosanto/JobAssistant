@@ -8,6 +8,7 @@ import { classifyBatch, cloudEligible } from "../lib/extraction.ts";
 import { analyze, plan } from "../lib/form-plan.ts";
 import {
   refreshCloud,
+  checkQuota,
   cloudSnapshot,
   currentModel,
   loadModel,
@@ -148,13 +149,14 @@ test("Quota, authorization, malformed batches and invalid requests never trigger
   const session = await connected();
   let count = 0;
   const ask = (body, res) =>
-    handle(request("answer", session, true, body), async () => {
+    handle(request("answer", session, true, body), async (url) => {
+      if (url.endsWith("/key")) return Response.json({ data: {} });
       count++;
       return res;
     });
   for (const code of [401, 402, 429, 503]) {
     const r = await ask(payload, new Response(token, { status: code }));
-    assert.equal(r.status, code === 402 ? 429 : code);
+    assert.equal(r.status, code);
     assert.ok(!(await r.text()).includes(token));
   }
   assert.equal(
@@ -301,4 +303,172 @@ test("Connected chat uses the site endpoint without a local worker and supports 
   assert.equal(currentModel(), undefined);
   assert.ok(!cloudSnapshot().linked);
   assert.ok(calls.every((c) => c.startsWith("/api/cloud?op=")));
+});
+
+import { limits } from "../app/api/cloud/limits.ts";
+const quotaReply = (remaining) =>
+  Response.json({
+    data: {
+      label: token,
+      limit_remaining: 0,
+      free_model_daily_requests: { used: 50 - remaining, remaining, limit: 50 },
+    },
+  });
+test("Daily counter uses only the authenticated key endpoint, hides billing and ignores a missing counter", async () => {
+  const session = await connected();
+  let calls = 0;
+  const get = async (auth, reply) =>
+    handle(request("quota", auth), async (url, opts) => {
+      calls++;
+      assert.equal(url, "https://openrouter.ai/api/v1/key");
+      assert.equal(opts.headers.Authorization, "Bearer " + token);
+      assert.equal(opts.body, undefined);
+      return reply;
+    });
+  assert.equal((await get("", quotaReply(47))).status, 401);
+  const r = await get(session, quotaReply(47));
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.quota.remaining, 47);
+  assert.equal(body.quota.limit, 50);
+  assert.equal(new Date(body.quota.resetAt).getUTCHours(), 0);
+  assert.ok(!JSON.stringify(body).includes(token));
+  assert.equal(
+    (await get(session, Response.json({ data: { limit_remaining: 0 } })))
+      .status,
+    503,
+  );
+  assert.equal(calls, 2);
+});
+test("OpenRouter throttles respect actual reset headers and account-wide quota without replaying the prompt", async () => {
+  const session = await connected();
+  let completions = 0,
+    checks = 0;
+  const ask = async (remaining, headers, meta = {}) =>
+    handle(request("answer", session, true, payload), async (url) => {
+      if (url.endsWith("/key")) {
+        checks++;
+        return quotaReply(remaining);
+      }
+      completions++;
+      return Response.json(
+        { error: { code: 429, message: token, metadata: meta } },
+        { status: 429, headers },
+      );
+    });
+  const daily = await (await ask(0, {})).json();
+  assert.equal(daily.kind, "daily");
+  assert.equal(daily.alternate, false);
+  assert.equal(daily.quota.remaining, 0);
+  assert.ok(daily.retryAfter > 0 && daily.retryAfter <= 86400);
+  const minute = await ask(37, {
+    "x-ratelimit-limit": "20",
+    "x-ratelimit-reset": String(Date.now() + 44000),
+  });
+  assert.ok(Number(minute.headers.get("Retry-After")) >= 43);
+  assert.equal((await minute.json()).kind, "minute");
+  const busy = await ask(
+    36,
+    { "retry-after": "90" },
+    { provider_code: 429, raw: token },
+  );
+  const data = await busy.json();
+  assert.equal(data.kind, "capacity");
+  assert.equal(data.retryAfter, 90);
+  assert.equal(data.alternate, true);
+  assert.ok(!JSON.stringify(data).includes(token));
+  assert.equal(completions, 3);
+  assert.equal(checks, 3);
+});
+test("Rate limits in a 200 body respect metadata headers even if quota reporting is unavailable", async () => {
+  const session = await connected();
+  const reset = Date.now() + 120000;
+  const r = await handle(
+    request("answer", session, true, payload),
+    async (url) =>
+      url.endsWith("/key")
+        ? new Response(null, { status: 503 })
+        : Response.json({
+            error: {
+              code: 429,
+              metadata: {
+                headers: {
+                  "X-RateLimit-Limit": "50",
+                  "X-RateLimit-Reset": String(reset),
+                },
+              },
+            },
+          }),
+  );
+  assert.equal(r.status, 429);
+  const result = await r.json();
+  assert.equal(result.kind, "daily");
+  assert.ok(result.retryAfter >= 119);
+  assert.equal(result.quota, undefined);
+  assert.equal(limits(429, new Headers(), null).kind, "limited");
+  assert.equal(
+    limits(503, new Headers({ "Retry-After": "45" }), null).retryAfter,
+    45,
+  );
+});
+test("A second user-requested attempt uses a disjoint zero-cost model pool and cannot override pricing", async () => {
+  const session = await connected(),
+    bodies = [];
+  for (const alternate of [false, true]) {
+    const r = await handle(
+      request("answer", session, true, { ...payload, alternate }),
+      async (url, options) => {
+        bodies.push(JSON.parse(options.body));
+        return Response.json({ choices: [{ message: { content: "OK" } }] });
+      },
+    );
+    assert.equal(r.status, 200);
+  }
+  assert.equal(bodies.length, 2);
+  assert.equal(new Set(bodies.flatMap((b) => b.models)).size, 6);
+  assert.ok(
+    bodies.every(
+      (b) =>
+        b.models.every((m) => m.endsWith(":free")) &&
+        Object.values(b.provider.max_price).every((n) => n === 0),
+    ),
+  );
+});
+test("Client pauses across tools, keeps the connection and changes pools only on the next explicit request", async (t) => {
+  const previous = globalThis.window;
+  globalThis.window = globalThis;
+  t.after(async () => {
+    await disconnectCloud();
+    globalThis.window = previous;
+  });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path.endsWith("status")) return Response.json({ linked: true });
+    if (path.endsWith("disconnect")) return Response.json({ linked: false });
+    if (path.endsWith("quota"))
+      return Response.json({
+        quota: { remaining: 18, limit: 50, resetAt: Date.now() + 90000 },
+      });
+    calls.push(JSON.parse(options.body));
+    if (calls.length === 1)
+      return Response.json(
+        { error: "Free providers busy.", retryAfter: 1, alternate: true },
+        { status: 429 },
+      );
+    return Response.json({ answer: "Recovered", model: "Free alternate" });
+  });
+  connecting();
+  await refreshCloud();
+  await checkQuota();
+  assert.equal(cloudSnapshot().quota.remaining, 18);
+  await assert.rejects(infer("help", "one", 200), /Retry after/);
+  assert.ok(cloudSnapshot().alternate);
+  assert.equal(currentModel(), "cloud");
+  await assert.rejects(infer("help", "two", 200), /Retry after/);
+  assert.equal(calls.length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 1050));
+  assert.equal(calls.length, 1);
+  assert.equal(await infer("help", "one", 200), "Recovered");
+  assert.equal(calls[1].alternate, true);
+  assert.equal(cloudSnapshot().alternate, false);
 });

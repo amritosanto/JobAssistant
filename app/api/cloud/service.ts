@@ -1,8 +1,15 @@
 // Server only. OpenRouter credentials never enter the app's local profile or page JS.
+import { limits, readQuota, type ProviderError } from "./limits";
 const models = [
   "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "z-ai/glm-5.3:free",
+];
+// A bounded second pool for the user's next attempt. No automatic resubmission.
+const alternateModels = [
+  "nvidia/nemotron-3.5-lightning:free",
   "google/gemma-4-26b-a4b-it:free",
-  "openai/gpt-oss-120b:free",
+  "prime-intellect/intellect-4:free",
 ];
 const provider = "https://openrouter.ai";
 const session = "__Host-ja-cloud";
@@ -106,15 +113,10 @@ function friendly(code: number) {
       "Reconnect OpenRouter to continue. Your connection expired or was revoked.",
       401,
     );
-  if (code === 429)
-    return fail(
-      "Free requests are temporarily limited. Try again later or choose a local model. No paid model was used.",
-      429,
-    );
   if (code === 402)
     return fail(
-      "The free allowance is unavailable on this account. Wait for it to reset or use a local model.",
-      429,
+      "OpenRouter declined this request because of an account or key restriction. Check your account or use local AI. Paid models are disabled.",
+      402,
     );
   if (code === 403 || code === 404)
     return fail(
@@ -159,7 +161,7 @@ async function inference(req: Request, token: string, send: typeof fetch) {
     return fail("Invalid or oversized AI request.");
   const fields = body.type === "batch";
   const request = {
-    models,
+    models: body.alternate === true ? alternateModels : models,
     provider: { max_price: { prompt: 0, completion: 0, request: 0 } },
     temperature: fields ? 0 : 0.25,
     reasoning: { effort: "none", exclude: true },
@@ -184,13 +186,24 @@ async function inference(req: Request, token: string, send: typeof fetch) {
     },
     body: JSON.stringify(request),
   });
-  if (!res.ok) return friendly(res.status);
-  const result = (await res.json()) as {
+  const result = (await res.json().catch(() => null)) as null | {
     model?: string;
-    error?: { code?: number };
+    error?: ProviderError;
     choices?: { message?: { content?: unknown }; finish_reason?: string }[];
   };
-  if (result.error) return friendly(Number(result.error.code));
+  const code = res.ok ? Number(result?.error?.code) : res.status;
+  if (code === 429 || code === 503) {
+    const { quota } =
+      code === 429
+        ? await readQuota(token, send, req.signal)
+        : { quota: undefined };
+    const details = limits(code, res.headers, result?.error, quota);
+    return respond(details, code, {
+      "Retry-After": String(details.retryAfter),
+    });
+  }
+  if (!res.ok || result?.error || !result) return friendly(code);
+
   const choice = result.choices?.[0],
     answer = choice?.message?.content;
   if (typeof answer !== "string" || !answer.trim())
@@ -317,6 +330,17 @@ export async function cloudService(
       return response;
     }
     if (!post && op === "status") return respond({ linked: !!token });
+    if (!post && op === "quota") {
+      if (!token)
+        return fail("Connect OpenRouter before checking your allowance.", 401);
+      const { quota, status } = await readQuota(token, send, req.signal);
+      if (quota) return respond({ quota });
+      if (status === 401) return friendly(401);
+      return fail(
+        "OpenRouter did not report a daily counter. You can still try cloud AI.",
+        503,
+      );
+    }
     if (!post || op !== "answer") return fail("Unknown operation.", 404);
     if (!token) return fail("Connect OpenRouter before using cloud AI.", 401);
     return await inference(req, token, send);

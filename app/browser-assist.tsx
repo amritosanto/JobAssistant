@@ -591,7 +591,10 @@ export function BrowserAssist({
                     </p>
                   )}
                   <button
-                    disabled={pending || (model === "cloud" && !cloud.linked)}
+                    disabled={
+                      pending ||
+                      (model === "cloud" && (!cloud.linked || !!cloud.retryAt))
+                    }
                     onClick={() => {
                       if (
                         !rows.some((r) => r.kind === "edit") ||

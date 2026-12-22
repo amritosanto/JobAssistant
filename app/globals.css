@@ -1477,3 +1477,7 @@ dialog::backdrop,
 .cloudConnection button{font-size:.86rem}
 .coach .cloudContext{display:flex;align-items:center;gap:7px;margin:0 0 9px;color:#5b5478;font-size:.83rem;font-weight:500}
 .cloudContext input{width:16px;height:16px;accent-color:#6944df}
+
+.cloudAllowance{display:grid;gap:6px;padding:10px 12px;border:1px solid #e0dcf6;border-radius:10px;background:#fff;color:#443a70;font-size:.85rem}
+.cloudAllowance button{padding:6px 10px;min-height:30px;font-size:.82rem}
+.cloudAllowance small[role="status"]{color:#714213}

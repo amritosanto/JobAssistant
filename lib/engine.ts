@@ -147,7 +147,22 @@ export async function generate(q: string, context: string) {
   );
 }
 
-const initial = { linked: false, connecting: false, notice: "", model: "" };
+type DailyQuota = { remaining: number; limit: number; resetAt: number };
+const initial = {
+  linked: false,
+  connecting: false,
+  notice: "",
+  model: "",
+  quota: undefined as DailyQuota | undefined,
+  checking: false,
+  quotaNotice: "",
+  retryAt: 0,
+  limited: "",
+  alternate: false,
+};
+let pauseTimer: number | undefined,
+  quotaVersion = 0;
+
 let state = initial,
   poll: number | undefined,
   version = 0;
@@ -186,6 +201,8 @@ export function stopCloud() {
 }
 function clearConnection(notice = "") {
   version++;
+  quotaVersion++;
+  window.clearTimeout(pauseTimer);
   window.clearInterval(poll);
   if (selected === "cloud") resetModel("Cloud disconnected.");
   updateCloud({ ...initial, notice });
@@ -257,6 +274,70 @@ export async function disconnectCloud() {
     updateCloud({ notice: "Could not disconnect. Try again when online." });
   }
 }
+function pauseCloud(until: number, message: string) {
+  window.clearTimeout(pauseTimer);
+  updateCloud({ retryAt: until, limited: message });
+  pauseTimer = window.setTimeout(
+    () => {
+      updateCloud({
+        retryAt: 0,
+        limited: "",
+        quota:
+          state.quota && state.quota.resetAt > Date.now()
+            ? state.quota
+            : undefined,
+      });
+    },
+    Math.max(0, until - Date.now()),
+  );
+}
+export function retryTime(ms: number) {
+  return new Date(ms).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+export async function checkQuota() {
+  if (!state.linked || state.checking) return;
+  const id = ++quotaVersion;
+  updateCloud({ checking: true, quotaNotice: "" });
+  try {
+    const res = await fetch("/api/cloud?op=quota", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8500),
+    });
+    const data = (await res.json()) as { quota?: DailyQuota; error?: string };
+    if (id !== quotaVersion) return;
+    if (res.status === 401) {
+      clearConnection("Reconnect OpenRouter to resume.");
+      return;
+    }
+    if (!res.ok || !data.quota)
+      throw Error(data.error || "Could not check the daily allowance.");
+    const prior = state.quota;
+    updateCloud({ quota: data.quota });
+    if (data.quota.remaining === 0)
+      pauseCloud(
+        Math.max(state.retryAt, data.quota.resetAt),
+        "The daily free allowance is used up.",
+      );
+    else if (prior?.remaining === 0 && state.retryAt <= prior.resetAt)
+      pauseCloud(0, "");
+  } catch (e) {
+    if (id === quotaVersion)
+      updateCloud({
+        quotaNotice:
+          e instanceof Error
+            ? e.message
+            : "Could not check the daily allowance.",
+      });
+  } finally {
+    if (id === quotaVersion) updateCloud({ checking: false });
+  }
+}
 async function cloudRequest(
   system: string,
   input: string,
@@ -265,6 +346,12 @@ async function cloudRequest(
 ) {
   if (!state.linked || selected !== "cloud")
     throw Error("Connect and choose cloud AI first.");
+  if (state.retryAt > Date.now())
+    throw Error(
+      state.limited + " Retry after " + retryTime(state.retryAt) + ".",
+    );
+  if (inFlight.size)
+    throw Error("A cloud request is already running. Wait for it to finish.");
   const c = new AbortController();
   inFlight.add(c);
   const timer = window.setTimeout(() => c.abort(), 65000);
@@ -277,6 +364,7 @@ async function cloudRequest(
         input,
         limit,
         type: batch ? "batch" : "text",
+        alternate: state.alternate,
       }),
       signal: c.signal,
     }).catch(() => {
@@ -291,11 +379,34 @@ async function cloudRequest(
       answer?: string;
       model?: string;
       truncated?: boolean;
+      retryAfter?: number;
+      alternate?: boolean;
+      quota?: DailyQuota;
     };
+    if (c.signal.aborted) throw Error("Cloud request stopped.");
     if (r.status === 401) clearConnection("Reconnect OpenRouter to resume.");
+    if ((r.status === 429 || r.status === 503) && body.retryAfter) {
+      quotaVersion++;
+      const msg = body.error || "Free models are busy.";
+      const until = Date.now() + body.retryAfter * 1000;
+      updateCloud({
+        checking: false,
+        quota: body.quota,
+        quotaNotice: "",
+        alternate: body.alternate ? !state.alternate : state.alternate,
+      });
+      pauseCloud(until, msg);
+      throw Error(msg + " Retry after " + retryTime(until) + ".");
+    }
     if (!r.ok || typeof body.answer !== "string")
       throw Error(body.error || "Cloud AI unavailable. Try again later.");
-    updateCloud({ model: body.model || "Free cloud AI", notice: "" });
+    updateCloud({
+      model: body.model || "Free cloud AI",
+      notice: "",
+      alternate: false,
+      quota: undefined,
+      quotaNotice: "",
+    });
     return (
       body.answer +
       (body.truncated

@@ -335,12 +335,19 @@ export function Assistant({
               <div className="row wrap">
                 <button
                   className="primary"
-                  disabled={model === "cloud" && !cloud.linked}
+                  disabled={
+                    model === "cloud" &&
+                    (!cloud.linked || !!(pending && cloud.retryAt))
+                  }
                   onClick={() => void reason(pending, model)}
                 >
                   {pending
                     ? model === "cloud"
-                      ? "Send question to cloud"
+                      ? cloud.retryAt
+                        ? "Waiting to retry"
+                        : error
+                          ? "Retry question"
+                          : "Send question to cloud"
                       : "Load and answer"
                     : current === model
                       ? "Ready"

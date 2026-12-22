@@ -28,7 +28,7 @@ import {
 import { isSensitive } from "@/lib/extraction";
 import { evidence } from "@/lib/form-plan";
 import { redact } from "@/lib/cloud-text";
-import { useCloud } from "./cloud";
+import { CloudAllowance, useCloud } from "./cloud";
 import { generate, currentModel } from "@/lib/engine";
 import { download } from "@/lib/vault";
 import { Modal, Brand, Posting, Empty, Copy, PrintCV } from "./ui";
@@ -170,7 +170,7 @@ export function Apply({
   linked,
   ai,
 }: Props & Close & Open & { job: Job; linked: boolean; ai: boolean }) {
-  useCloud();
+  const cloudStatus = useCloud();
   const cloud = currentModel() === "cloud";
   const [draftError, fail] = useState("");
   const [extra, answerField] = useState<Record<string, string>>({});
@@ -435,6 +435,9 @@ export function Apply({
             />
           </label>
           {draftError && <small role="alert">{draftError}</small>}
+          {cloud && (cloudStatus.retryAt > 0 || cloudStatus.alternate) && (
+            <CloudAllowance />
+          )}
           {ai && cloud && (
             <small>
               Send this question, role, skills and selected CV excerpts to
@@ -442,7 +445,12 @@ export function Apply({
             </small>
           )}
           {ai ? (
-            <button disabled={!question || working} onClick={suggest}>
+            <button
+              disabled={
+                !question || working || (cloud && !!cloudStatus.retryAt)
+              }
+              onClick={suggest}
+            >
               {working
                 ? "Drafting…"
                 : cloud
