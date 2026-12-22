@@ -17,6 +17,7 @@ import {
   type Context,
   coach,
   coachPrompt,
+  cloudPrompt,
   coachSystem,
 } from "@/lib/assistant";
 import {
@@ -24,9 +25,11 @@ import {
   infer,
   currentModel,
   resetModel,
+  stopCloud,
   modelNames,
   type ModelSize,
 } from "@/lib/engine";
+import { useCloud } from "./cloud";
 import { ModelPicker } from "./browser-assist";
 import { Copy } from "./ui";
 
@@ -73,9 +76,9 @@ export function Assistant({
     [settings, setup] = useState(false),
     [error, fail] = useState(""),
     [question, setQuestion] = useState("");
-  const [model, pick] = useState<ModelSize>(
-    () => currentModel() || ("gpu" in navigator ? "standard" : "cpu"),
-  );
+  const cloud = useCloud();
+  const [include, share] = useState(false);
+  const [model, pick] = useState<ModelSize>(() => currentModel() || "cloud");
   const thread = useRef<HTMLDivElement>(null),
     run = useRef(0);
   const current = currentModel();
@@ -92,6 +95,7 @@ export function Assistant({
     expand(true);
   }
   async function reason(q: string, size: ModelSize) {
+    pick(size);
     const id = ++run.current;
     fail("");
     report("Starting…");
@@ -108,11 +112,17 @@ export function Assistant({
       setup(false);
       hold("");
       if (q) {
-        report("Reading your workspace and writing an answer…");
+        report(
+          size === "cloud"
+            ? "Waiting for the free cloud model…"
+            : "Reading your workspace and writing an answer…",
+        );
         const text = await infer(
           coachSystem,
-          coachPrompt(q, contextForQuestion, jobId),
-          size === "cpu" ? 350 : 550,
+          size === "cloud"
+            ? cloudPrompt(q, contextForQuestion, jobId, include)
+            : coachPrompt(q, contextForQuestion, jobId),
+          size === "cloud" ? 1000 : size === "cpu" ? 350 : 550,
         );
         if (id !== run.current) return;
         if (!text.trim())
@@ -139,8 +149,11 @@ export function Assistant({
   }
   function stop() {
     run.current++;
-    resetModel("Stopped by user");
-    enable(false);
+    if (currentModel() === "cloud") stopCloud();
+    else {
+      resetModel("Stopped by user");
+      enable(false);
+    }
     report("");
     change(question);
     setQuestion("");
@@ -158,7 +171,7 @@ export function Assistant({
     expand(true);
     const result = coach(q, contextForQuestion);
     if (result.reason || force) {
-      if (current) {
+      if (current && (!settings || current === model)) {
         void reason(q, current);
         return;
       }
@@ -208,10 +221,10 @@ export function Assistant({
           disabled={!!working}
           onClick={toggleModel}
           aria-expanded={settings}
-          title="Choose an on-device model"
+          title="Choose cloud or local AI"
         >
           <i className={current ? "online" : ""} />
-          {current ? modelNames[current].split(" ·")[0] : "Local AI"}
+          {current ? modelNames[current].split(" ·")[0] : "Choose AI"}
           <ChevronDown />
         </button>
         <div className="coachTools">
@@ -250,7 +263,7 @@ export function Assistant({
             {!last && !question && !pending && !settings && (
               <p>
                 Ask about this page or choose a suggestion. For writing and
-                deeper analysis, choose a free on-device model.
+                deeper analysis, choose free cloud AI or a local model.
               </p>
             )}
             {v.chat.map(({ q, a }, i) => (
@@ -278,7 +291,13 @@ export function Assistant({
                   </button>
                 ))}
                 <Copy text={last.a} />
-                <button onClick={() => ask(last.q, true)}>Ask Qwen</button>
+                <button onClick={() => ask(last.q, true)}>
+                  {current === "cloud"
+                    ? "Ask cloud AI"
+                    : current
+                      ? "Ask Qwen"
+                      : "Ask AI"}
+                </button>
               </div>
             )}
             {(question || pending) && (
@@ -290,8 +309,8 @@ export function Assistant({
               <div className="row between">
                 <b>
                   {pending
-                    ? "Use Qwen for this question"
-                    : "Choose your local model"}
+                    ? "Choose AI for this question"
+                    : "Choose your AI model"}
                 </b>
                 <button
                   className="icon"
@@ -301,10 +320,12 @@ export function Assistant({
                   <X />
                 </button>
               </div>
-              <p>
-                Your question stays in this browser. The first use downloads
-                model files. No API key or subscription is needed.
-              </p>
+              {model !== "cloud" && (
+                <p>
+                  Local Qwen keeps your questions in this browser. The first use
+                  downloads model files.
+                </p>
+              )}
               <ModelPicker model={model} change={pick} disabled={!!working} />
               {error && (
                 <p className="danger" role="alert">
@@ -314,13 +335,18 @@ export function Assistant({
               <div className="row wrap">
                 <button
                   className="primary"
+                  disabled={model === "cloud" && !cloud.linked}
                   onClick={() => void reason(pending, model)}
                 >
                   {pending
-                    ? "Load and answer"
+                    ? model === "cloud"
+                      ? "Send question to cloud"
+                      : "Load and answer"
                     : current === model
                       ? "Ready"
-                      : "Load model"}
+                      : model === "cloud"
+                        ? "Use cloud AI"
+                        : "Load model"}
                 </button>
                 {pending && (
                   <button onClick={toggleModel}>Edit question</button>
@@ -341,6 +367,16 @@ export function Assistant({
             <Square /> Stop
           </button>
         </div>
+      )}
+      {(settings ? model : current) === "cloud" && (
+        <label className="cloudContext">
+          <input
+            type="checkbox"
+            checked={include}
+            onChange={(e) => share(e.target.checked)}
+          />
+          Include skills, job details and relevant CV excerpts in cloud chat
+        </label>
       )}
       <form
         className="composer"

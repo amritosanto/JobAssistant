@@ -1467,3 +1467,13 @@ dialog::backdrop,
  .chapterPick{flex:1;min-width:150px}
 }
 @media(max-width:390px){.coach .modelBtn i,.coach .modelBtn svg{display:none}.coach .modelBtn{max-width:90px;overflow:hidden}.coachHead{gap:4px}}
+
+.cloudConnection{display:grid;gap:8px;background:#f5f5ff;color:#39365b;border:1px solid #e2dffa;padding:14px;border-radius:14px;margin:8px 0;overflow-wrap:anywhere}
+.cloudConnection b,.cloudConnection form{display:inline-flex;align-items:center;gap:7px;margin:0}
+.cloudConnection b svg{color:#6242ce;width:20px}
+.cloudConnection span{color:#15634d;border-radius:14px;font-size:.76rem;background:#dff5ee;padding:3px 9px}
+.cloudConnection small{line-height:1.5;margin:0;color:#54536c}
+.cloudConnection a{color:#583ab4;font-size:.81rem;text-decoration:underline;text-underline-offset:3px}
+.cloudConnection button{font-size:.86rem}
+.coach .cloudContext{display:flex;align-items:center;gap:7px;margin:0 0 9px;color:#5b5478;font-size:.83rem;font-weight:500}
+.cloudContext input{width:16px;height:16px;accent-color:#6944df}

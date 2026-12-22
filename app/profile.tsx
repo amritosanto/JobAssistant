@@ -25,6 +25,7 @@ import {
 } from "@/lib/core";
 import { categoryOf, factLabels } from "@/lib/extraction";
 import { browserFields } from "@/lib/form-plan";
+import { useCloud } from "./cloud";
 import { ModelPicker } from "./browser-assist";
 import { loadModel, currentModel, type ModelSize } from "@/lib/engine";
 import {
@@ -509,9 +510,8 @@ export function Preferences({
     [pending, preview] = useState<Vault | null>(null),
     [saving, busy] = useState(false);
   const [pw, protect] = useState(protectedByPassword);
-  const [model, pick] = useState<ModelSize>(
-    () => currentModel() || ("gpu" in navigator ? "standard" : "cpu"),
-  );
+  const cloud = useCloud();
+  const [model, pick] = useState<ModelSize>(() => currentModel() || "cloud");
   async function run(f: () => Promise<void>) {
     fail("");
     busy(true);
@@ -583,16 +583,19 @@ export function Preferences({
         Scan on open and every 12 hours while active
       </label>
       <hr />
-      <h3>Local AI</h3>
+      <h3>AI provider</h3>
       <p>
-        Built-in commands work immediately. For open-ended questions, skill
-        suggestions and form filling, choose a local Qwen model. Downloads are
-        cached when possible. The CPU option works without WebGPU. Review AI
-        answers before using them.
+        Choose cloud AI to avoid model downloads or run Qwen on your device.
+        Built-in commands and direct profile matching always work locally.
+        Review AI answers before using them.
       </p>
       <ModelPicker model={model} change={pick} disabled={loading} />
       <button
-        disabled={(ai && currentModel() === model) || loading}
+        disabled={
+          (model === "cloud" && !cloud.linked) ||
+          (ai && currentModel() === model) ||
+          loading
+        }
         onClick={async () => {
           wait(true);
           try {
@@ -615,7 +618,9 @@ export function Preferences({
           ? "Model ready"
           : loading
             ? "Loading model…"
-            : "Enable local AI"}
+            : model === "cloud"
+              ? "Use cloud AI"
+              : "Enable local AI"}
       </button>
       {status && <small>{status}</small>}
       <button onClick={() => open("helper")}>
@@ -722,9 +727,9 @@ export function Preferences({
       )}
       {err && <p role="status">{err}</p>}
       <small>
-        Settings save automatically. Personal information stays on this device.
-        Scans request public job boards. No application or email is sent by
-        JobAssistant.
+        Settings save automatically. Your profile is stored on this device.
+        Cloud AI sends requests through OpenRouter. Scans request public job
+        boards. No application or email is sent by JobAssistant.
       </small>
     </Modal>
   );

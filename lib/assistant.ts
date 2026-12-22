@@ -290,7 +290,7 @@ export function coach(input: string, c: Context): Reply {
   }
   if (/^(open |show )?(settings|preferences|ai settings|models?)$/.test(t))
     return doIt(
-      "Choose a local model or adjust your settings.",
+      "Choose cloud or local AI, or adjust your settings.",
       dialog("settings", "Open settings"),
     );
   if (
@@ -929,7 +929,7 @@ export function coach(input: string, c: Context): Reply {
       effect,
     );
   }
-  // Free-form writing and reasoning always go to the local model, never to a state-changing command.
+  // Free-form writing and reasoning always go to the selected model, never to a state-changing command.
   return {
     answer: "",
     actions: fallbackActions[page],
@@ -1021,5 +1021,45 @@ export function coachPrompt(q: string, c: Context, focus?: string) {
     JSON.stringify(payload).slice(0, 9200) +
     "\nUser task\n" +
     q.slice(0, 2000)
+  );
+}
+
+import { redact, containsContact } from "./cloud-text";
+import { evidence } from "./form-plan";
+export function cloudPrompt(
+  q: string,
+  c: Context,
+  focus?: string,
+  include = false,
+) {
+  const question = "User task\n" + redact(q.slice(0, 2000));
+  if (!include) return question;
+  const job = c.all.find((j) => j.id === focus) || targetJobs(clean(q), c)[0];
+  const cv = c.v.general ? asText(c.v.general) : c.v.master;
+  const keywords = unique(
+    norm(q + " " + (job?.skills || []).join(" "))
+      .split(" ")
+      .filter((s) => s.length >= 3),
+  );
+  const score = (s: string) =>
+    keywords.reduce((n, k) => n + Number(norm(s).includes(k)), 0);
+  const excerpts = evidence(c.v, cv)
+    .filter((s) => !isSensitive(s) && !containsContact(s))
+    .sort((a, b) => score(b) - score(a))
+    .slice(0, 10);
+  const skills = matchingSkills(c.v)
+    .map((s) => s.name)
+    .filter((s) => !isSensitive(s) && !containsContact(s))
+    .slice(0, 40);
+  const role = job && {
+    company: job.company,
+    title: job.title,
+    skills: job.skills.slice(0, 18),
+  };
+  return (
+    "Career evidence only\n" +
+    redact(JSON.stringify({ role, skills, excerpts })).slice(0, 5800) +
+    "\n" +
+    question
   );
 }

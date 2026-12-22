@@ -25,7 +25,11 @@ import {
   type Job,
   type Application,
 } from "@/lib/core";
-import { generate } from "@/lib/engine";
+import { isSensitive } from "@/lib/extraction";
+import { evidence } from "@/lib/form-plan";
+import { redact } from "@/lib/cloud-text";
+import { useCloud } from "./cloud";
+import { generate, currentModel } from "@/lib/engine";
 import { download } from "@/lib/vault";
 import { Modal, Brand, Posting, Empty, Copy, PrintCV } from "./ui";
 import type { Props } from "./profile";
@@ -166,6 +170,9 @@ export function Apply({
   linked,
   ai,
 }: Props & Close & Open & { job: Job; linked: boolean; ai: boolean }) {
+  useCloud();
+  const cloud = currentModel() === "cloud";
+  const [draftError, fail] = useState("");
   const [extra, answerField] = useState<Record<string, string>>({});
   const [step, set] = useState(0),
     [question, ask] = useState(""),
@@ -185,11 +192,13 @@ export function Apply({
   const saveDraft = (text: string) =>
     patch({ drafts: { ...v.drafts, [j.id]: text } });
   async function suggest() {
+    fail("");
     wait(true);
     try {
       reply(
         await generate(
-          "Draft a short answer for the candidate to review: " + question,
+          "Draft a short answer for the candidate to review: " +
+            (cloud ? redact(question) : question),
           "Job: " +
             j.company +
             " " +
@@ -197,11 +206,22 @@ export function Apply({
             " " +
             j.skills.join(", ") +
             "\nApproved CV: " +
-            draft,
+            (cloud
+              ? redact(
+                  evidence(v, draft)
+                    .filter((t) => !isSensitive(t))
+                    .slice(0, 10)
+                    .join("\n"),
+                )
+              : draft),
         ),
       );
-    } catch {
-      reply("Local AI could not prepare this answer. Edit it manually.");
+    } catch (e) {
+      fail(
+        e instanceof Error
+          ? e.message
+          : "Could not prepare an answer. Retry or edit manually.",
+      );
     } finally {
       wait(false);
     }
@@ -414,14 +434,24 @@ export function Apply({
               placeholder="Paste a question you need to answer."
             />
           </label>
+          {draftError && <small role="alert">{draftError}</small>}
+          {ai && cloud && (
+            <small>
+              Send this question, role, skills and selected CV excerpts to
+              OpenRouter.
+            </small>
+          )}
           {ai ? (
             <button disabled={!question || working} onClick={suggest}>
-              {working ? "Drafting…" : "Suggest answer from CV"}
+              {working
+                ? "Drafting…"
+                : cloud
+                  ? "Draft with cloud AI"
+                  : "Suggest answer from CV"}
             </button>
           ) : (
             <small>
-              Enable local AI in Settings for a suggested answer, or draft one
-              below.
+              Enable AI in Settings for a suggested answer, or draft one below.
             </small>
           )}
           <label>
@@ -808,9 +838,9 @@ export function Extension({ linked, close }: Close & { linked: boolean }) {
           : "Optional desktop extension for Chrome and Edge."}
       </div>
       <p>
-        Use the AI browser to read a job form, review local Qwen suggestions,
-        fill selected fields or look for hiring updates in visible Gmail rows.
-        It never submits a form, sends email or reads passwords.
+        Use the AI browser to read a job form, review AI suggestions, fill
+        selected fields or look for hiring updates in visible Gmail rows. It
+        never submits a form, sends email or reads passwords.
       </p>
       <a
         className="btn primary"

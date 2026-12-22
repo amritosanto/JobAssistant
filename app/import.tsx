@@ -33,13 +33,23 @@ import {
   duplicateKey,
   eligible,
   classify,
+  cloudEligible,
+  classifyBatch,
   isSensitive,
   categoryOf,
   extractDocument,
   factLabels,
 } from "@/lib/extraction";
 import { browserFields } from "@/lib/form-plan";
-import { currentModel, infer, loadModel, type ModelSize } from "@/lib/engine";
+import {
+  currentModel,
+  infer,
+  cloudBatch,
+  stopCloud,
+  loadModel,
+  type ModelSize,
+} from "@/lib/engine";
+import { useCloud } from "./cloud";
 import { ModelPicker } from "./browser-assist";
 import { Modal } from "./ui";
 
@@ -82,9 +92,8 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
   const [query, search] = useState(""),
     [filter, filterBy] = useState("All"),
     [index, move] = useState(0);
-  const [model, pick] = useState<ModelSize>(
-    () => currentModel() || ("gpu" in navigator ? "standard" : "cpu"),
-  );
+  const cloud = useCloud();
+  const [model, pick] = useState<ModelSize>(() => currentModel() || "cloud");
   const running = useRef<AbortController | null>(null),
     gen = useRef(0),
     anchor = useRef<HTMLDivElement>(null);
@@ -98,6 +107,7 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
   }, []);
   function stop() {
     gen.current++;
+    if (thinking && model === "cloud") stopCloud();
     think("");
     running.current?.abort();
     status("");
@@ -155,16 +165,48 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
   async function suggest(list: Candidate[]) {
     const id = ++gen.current,
       active = () => id === gen.current;
-    const queue = list.filter(eligible);
+    const queue =
+      model === "cloud"
+        ? list.filter(cloudEligible).slice(0, 16)
+        : list.filter(eligible);
     if (!queue.length) return;
     notify("");
     try {
-      think("Starting local AI…");
+      think(
+        model === "cloud"
+          ? "Reviewing categories in one cloud request…"
+          : "Starting local AI…",
+      );
       await loadModel((s) => {
         if (active()) think(s);
       }, model);
       if (!active()) return;
       enable(true);
+      if (model === "cloud") {
+        const labels = await classifyBatch(queue, cloudBatch);
+        if (!active()) return;
+        const changes = new Map(queue.map((r, i) => [r.id, labels[i]]));
+        results(
+          (old) =>
+            old?.map((r) => {
+              const label = changes.get(r.id);
+              if (!label || r.tag === "Manual") return r;
+              return {
+                ...r,
+                label: label === "Other" ? r.label : label,
+                tag: "Cloud AI" as const,
+                uncertain: label === "Other",
+              };
+            }) ?? null,
+        );
+        notify(
+          labels.filter((x) => x !== "Other").length +
+            " categories suggested across " +
+            queue.length +
+            " lines. Check the labels before saving.",
+        );
+        return;
+      }
       let count = 0;
       for (const [i, row] of queue.entries()) {
         if (!active()) return;
@@ -254,7 +296,12 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
       );
       results(all);
       reset();
-      if (ai && currentModel() === model && all.some(eligible))
+      if (
+        model !== "cloud" &&
+        ai &&
+        currentModel() === model &&
+        all.some(eligible)
+      )
         void suggest(all);
     } catch (e) {
       fail(e instanceof Error ? e.message : "Could not analyze this document.");
@@ -338,6 +385,10 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
   const candidates = (rows || []).filter(
     (r) => eligible(r) && !selected.has(r.id),
   );
+  const batch =
+    model === "cloud"
+      ? candidates.filter(cloudEligible).slice(0, 16)
+      : candidates;
   const canReview = !!(docs.length || raw.trim() || pasteLinks.length);
   return (
     <Modal
@@ -625,16 +676,35 @@ export function Import({ v, patch, close, message, ai, enable }: InputProps) {
                         <b>
                           <Sparkles /> Category suggestions
                         </b>
-                        <button onClick={() => void suggest(candidates)}>
-                          Analyze {candidates.length} with Qwen
+                        <button
+                          disabled={
+                            !batch.length ||
+                            (model === "cloud" && !cloud.linked)
+                          }
+                          onClick={() => void suggest(batch)}
+                        >
+                          Analyze {batch.length} with{" "}
+                          {model === "cloud" ? "cloud AI" : "Qwen"}
                         </button>
                       </div>
                       <small>
-                        Optional on-device AI can suggest labels for unclear
-                        lines. It cannot change values. The first run downloads
-                        the model.
+                        {model === "cloud"
+                          ? "Only the lines listed below are sent for labels. Check for private information before sending. Original documents stay on your device."
+                          : "Optional on-device AI can suggest labels for unclear lines. It cannot change values."}
                       </small>
-                      <details>
+                      {model === "cloud" && !!batch.length && (
+                        <details>
+                          <summary>
+                            Review the {batch.length} lines to send
+                          </summary>
+                          <ol>
+                            {batch.map((r) => (
+                              <li key={r.id}>{r.value.slice(0, 500)}</li>
+                            ))}
+                          </ol>
+                        </details>
+                      )}
+                      <details open={model === "cloud" && !cloud.linked}>
                         <summary>Model options</summary>
                         <ModelPicker model={model} change={pick} />
                       </details>

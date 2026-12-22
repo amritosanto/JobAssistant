@@ -1,5 +1,6 @@
 import { helpPrompt } from "./core";
 export const models = {
+  cloud: "cloud",
   standard: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC",
   plus: "Qwen2.5-3B-Instruct-q4f32_1-MLC",
   large: "Qwen2.5-7B-Instruct-q4f16_1-MLC",
@@ -8,6 +9,7 @@ export const models = {
 };
 export type ModelSize = keyof typeof models;
 export const modelNames: Record<ModelSize, string> = {
+  cloud: "Cloud AI · Gemma 4",
   standard: "Qwen2.5 1.5B · Balanced GPU",
   plus: "Qwen2.5 3B · Enhanced GPU",
   large: "Qwen2.5 7B · High-memory GPU",
@@ -15,6 +17,7 @@ export const modelNames: Record<ModelSize, string> = {
   cpu: "Qwen2.5 0.5B · CPU",
 };
 export const storageNotes: Record<ModelSize, string> = {
+  cloud: "Runs online without a download or a local GPU.",
   standard:
     "About 1 GB to download. Requires WebGPU. Recommended for most laptops.",
   plus: "About 2 GB to download. Requires WebGPU. Useful for writing and analysis.",
@@ -33,6 +36,7 @@ const calls = new Map<
 >();
 export const currentModel = () => selected;
 export function resetModel(reason: string) {
+  stopCloud();
   worker?.terminate();
   worker = undefined;
   selected = undefined;
@@ -41,6 +45,7 @@ export function resetModel(reason: string) {
     item.reject(new Error(reason));
   }
   calls.clear();
+  updateCloud({});
 }
 function rpc(args: Record<string, unknown>, timeout: number) {
   return new Promise<string>((resolve, reject) => {
@@ -61,9 +66,19 @@ export async function loadModel(
   status: (msg: string) => void,
   size: ModelSize = "standard",
 ) {
-  if (selected === size && worker) return;
+  if (selected === size && (worker || (size === "cloud" && state.linked)))
+    return;
   if (loading) throw Error("Another model is loading. Wait for it to finish.");
-  resetModel("Switching local model.");
+  if (size === "cloud") {
+    if (!state.linked) await refreshCloud();
+    if (!state.linked) throw Error(state.notice || "Connect OpenRouter first.");
+    activateCloud();
+    return;
+  }
+  window.clearInterval(poll);
+  updateCloud({ connecting: false });
+  remember("local");
+  resetModel("Switching model.");
   progress = status;
   status("Preparing local model…");
   const active = new Worker("/engine/assistant-worker.js", { type: "module" });
@@ -83,6 +98,7 @@ export async function loadModel(
   active.onerror = () => resetModel("Model worker unavailable.");
   loading = rpc({ kind: "load", model: models[size] }, 900000).then(() => {
     selected = size;
+    updateCloud({});
   });
   try {
     await loading;
@@ -100,6 +116,7 @@ export async function loadModel(
 }
 let serial = Promise.resolve();
 export function infer(system: string, input: string, limit = 280) {
+  if (selected === "cloud") return cloudRequest(system, input, limit);
   const instance = worker;
   const result = serial.then(() => {
     if (!selected || !instance || instance !== worker)
@@ -129,3 +146,166 @@ export async function generate(q: string, context: string) {
     400,
   );
 }
+
+const initial = { linked: false, connecting: false, notice: "", model: "" };
+let state = initial,
+  poll: number | undefined,
+  version = 0;
+const listeners = new Set<() => void>();
+const inFlight = new Set<AbortController>();
+export const cloudSnapshot = () => state;
+export const serverSnapshot = () => initial;
+export function subscribeAI(cb: () => void) {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+function updateCloud(next: Partial<typeof initial>) {
+  state = { ...state, ...next };
+  listeners.forEach((fn) => fn());
+}
+function remember(s: string) {
+  try {
+    localStorage.setItem("ja.ai", s);
+  } catch {
+    /* optional preference */
+  }
+}
+function activateCloud() {
+  if (selected !== "cloud") {
+    resetModel("Switched to cloud AI.");
+    selected = "cloud";
+  }
+  remember("cloud");
+  updateCloud({ notice: "" });
+}
+export function stopCloud() {
+  for (const c of inFlight) c.abort();
+  inFlight.clear();
+}
+function clearConnection(notice = "") {
+  version++;
+  window.clearInterval(poll);
+  if (selected === "cloud") resetModel("Cloud disconnected.");
+  updateCloud({ ...initial, notice });
+}
+export function connecting() {
+  const end = Date.now() + 600000;
+  window.clearInterval(poll);
+  updateCloud({ connecting: true, notice: "" });
+  poll = window.setInterval(() => {
+    if (Date.now() > end) {
+      window.clearInterval(poll);
+      updateCloud({
+        connecting: false,
+        notice: "Approval timed out. Please reconnect.",
+      });
+    } else if (document.visibilityState === "visible") void refreshCloud();
+  }, 3500);
+}
+export async function refreshCloud() {
+  const id = ++version;
+  try {
+    const r = await fetch("/api/cloud?op=status", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = (await r.json()) as { linked?: boolean; error?: string };
+    if (id !== version) return;
+    if (r.status === 401) {
+      clearConnection("Open the signed-in JobAssistant site to use cloud AI.");
+      return;
+    }
+    if (!r.ok) throw Error(data.error);
+    if (!data.linked) {
+      if (state.linked)
+        clearConnection("Cloud connection ended. Reconnect to continue.");
+      return;
+    }
+    const requested = state.connecting;
+    window.clearInterval(poll);
+    updateCloud({ linked: true, connecting: false, notice: "" });
+    let restore = false;
+    try {
+      restore = localStorage.getItem("ja.ai") === "cloud";
+    } catch {
+      /* session only */
+    }
+    if (!loading && (requested || (!selected && restore))) activateCloud();
+  } catch (e) {
+    if (id === version)
+      updateCloud({
+        notice:
+          e instanceof Error && e.message.startsWith("Cloud AI is unavailable")
+            ? e.message
+            : "Connection check failed. Retry when online.",
+      });
+  }
+}
+export async function disconnectCloud() {
+  version++;
+  stopCloud();
+  try {
+    const r = await fetch("/api/cloud?op=disconnect", { method: "POST" });
+    if (!r.ok) throw Error();
+    remember("local");
+    clearConnection(
+      "Disconnected in this browser. Revoke the key on OpenRouter to remove access there too.",
+    );
+  } catch {
+    updateCloud({ notice: "Could not disconnect. Try again when online." });
+  }
+}
+async function cloudRequest(
+  system: string,
+  input: string,
+  limit: number,
+  batch = false,
+) {
+  if (!state.linked || selected !== "cloud")
+    throw Error("Connect and choose cloud AI first.");
+  const c = new AbortController();
+  inFlight.add(c);
+  const timer = window.setTimeout(() => c.abort(), 65000);
+  try {
+    const r = await fetch("/api/cloud?op=answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system,
+        input,
+        limit,
+        type: batch ? "batch" : "text",
+      }),
+      signal: c.signal,
+    }).catch(() => {
+      throw Error(
+        c.signal.aborted
+          ? "Cloud request stopped or timed out."
+          : "Could not reach JobAssistant. Check your connection.",
+      );
+    });
+    const body = (await r.json().catch(() => ({}))) as {
+      error?: string;
+      answer?: string;
+      model?: string;
+      truncated?: boolean;
+    };
+    if (r.status === 401) clearConnection("Reconnect OpenRouter to resume.");
+    if (!r.ok || typeof body.answer !== "string")
+      throw Error(body.error || "Cloud AI unavailable. Try again later.");
+    updateCloud({ model: body.model || "Free cloud AI", notice: "" });
+    return (
+      body.answer +
+      (body.truncated
+        ? "\n\n[Response shortened. Try asking for a smaller section.]"
+        : "")
+    );
+  } finally {
+    window.clearTimeout(timer);
+    inFlight.delete(c);
+  }
+}
+export const cloudBatch = (system: string, input: string, limit: number) =>
+  cloudRequest(system, input, limit, true);

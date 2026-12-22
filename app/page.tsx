@@ -50,6 +50,7 @@ import { endpointFor, readBoard } from "@/lib/boards";
 import { type Action, relevant } from "@/lib/assistant";
 import { asText, loadReference, type Resume } from "@/lib/resume";
 import { exportPdf } from "@/lib/cv-layout";
+import { currentModel, refreshCloud, subscribeAI } from "@/lib/engine";
 import { Assistant } from "./assistant";
 import seed from "@/lib/listings.json";
 import { Brand, Empty, Modal, Posting, Tags } from "./ui";
@@ -159,6 +160,21 @@ export default function Page() {
       patch({ general: r, master: current.master || asText(r) });
   });
   const hasGeneral = !!v.general;
+  useEffect(() => {
+    if (!ready) return;
+    const sync = () => enable(!!currentModel());
+    sync();
+    const unsub = subscribeAI(sync);
+    const wake = () => {
+      void refreshCloud();
+    };
+    wake();
+    window.addEventListener("focus", wake);
+    return () => {
+      unsub();
+      window.removeEventListener("focus", wake);
+    };
+  }, [ready]);
   useEffect(() => {
     if (!ready || hasGeneral) return;
     let alive = true;

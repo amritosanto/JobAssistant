@@ -26,6 +26,8 @@ import {
   storageNotes,
   currentModel,
   loadModel,
+  cloudBatch,
+  stopCloud,
   infer,
   type ModelSize,
 } from "@/lib/engine";
@@ -87,6 +89,7 @@ function post(
 ) {
   window.postMessage({ session, kind, ...data }, location.origin);
 }
+import { CloudConnection, useCloud } from "./cloud";
 export function ModelPicker({
   model,
   change,
@@ -97,25 +100,31 @@ export function ModelPicker({
   disabled?: boolean;
 }) {
   return (
-    <label>
-      On-device AI
-      <select
-        disabled={disabled}
-        value={model}
-        onChange={(e) => change(e.target.value as ModelSize)}
-      >
-        {(Object.keys(modelNames) as ModelSize[]).map((k) => (
-          <option value={k} key={k}>
-            {modelNames[k]}
-          </option>
-        ))}
-      </select>
-      <small>
-        {currentModel() === model
-          ? "Loaded in this tab."
-          : storageNotes[model] + " The browser can reuse downloaded files."}
-      </small>
-    </label>
+    <>
+      <label>
+        AI model
+        <select
+          disabled={disabled}
+          value={model}
+          onChange={(e) => change(e.target.value as ModelSize)}
+        >
+          {(Object.keys(modelNames) as ModelSize[]).map((k) => (
+            <option value={k} key={k}>
+              {modelNames[k]}
+            </option>
+          ))}
+        </select>
+        <small>
+          {model === "cloud"
+            ? storageNotes.cloud
+            : currentModel() === model
+              ? "Loaded in this tab."
+              : storageNotes[model] +
+                " The browser can reuse downloaded files."}
+        </small>
+      </label>
+      {model === "cloud" && <CloudConnection disabled={disabled} />}
+    </>
   );
 }
 function SampleForm() {
@@ -174,9 +183,8 @@ export function BrowserAssist({
   open,
   enable,
 }: Props) {
-  const [model, pick] = useState<ModelSize>(
-    () => currentModel() || ("gpu" in navigator ? "standard" : "cpu"),
-  );
+  const cloud = useCloud();
+  const [model, pick] = useState<ModelSize>(() => currentModel() || "cloud");
   const [run, set] = useState<Run | null>(null),
     [rows, propose] = useState<Proposal[]>([]),
     [busy, setBusy] = useState(""),
@@ -222,7 +230,9 @@ export function BrowserAssist({
       return;
     }
     try {
-      setBusy("Starting local AI…");
+      setBusy(
+        model === "cloud" ? "Connecting to cloud AI…" : "Starting local AI…",
+      );
       await loadModel((s) => {
         if (active()) setBusy(s);
       }, model);
@@ -233,11 +243,12 @@ export function BrowserAssist({
         profile,
         role,
         profile.drafts[role.id] ?? tailor(profile, role),
-        infer,
+        model === "cloud" ? cloudBatch : infer,
         (s) => {
           if (active()) setBusy(s);
         },
         active,
+        model === "cloud",
       );
       if (!active()) return;
       propose(aiRows);
@@ -292,7 +303,7 @@ export function BrowserAssist({
           scan: m.scan,
           report: undefined,
         },
-        true,
+        model !== "cloud",
       );
     }
     if (m.kind === "ja-filled" && m.token === run.token) {
@@ -409,7 +420,7 @@ export function BrowserAssist({
               <SquarePen />
               <b>Review suggestions</b>
               <small>
-                Qwen matches unfamiliar questions to saved facts and picks CV
+                AI matches unfamiliar questions to saved facts and picks CV
                 examples for drafts.
               </small>
             </div>
@@ -476,9 +487,9 @@ export function BrowserAssist({
             <p>Save an HTTPS posting URL to connect to an employer.</p>
           )}
           <small>
-            Model files download on first use. The model works locally. Your CV
-            and profile stay in JobAssistant. Only selected responses are
-            filled. A site may save fields as soon as they are entered.
+            Direct matches are made on your device. Cloud analysis is optional
+            after each scan. Only selected responses are filled. A site may save
+            fields as soon as they are entered.
           </small>
         </>
       )}
@@ -523,6 +534,7 @@ export function BrowserAssist({
                 className="link"
                 onClick={() => {
                   generation.current++;
+                  if (model === "cloud") stopCloud();
                   setBusy("");
                   show("Showing direct profile matches only.");
                 }}
@@ -568,11 +580,18 @@ export function BrowserAssist({
                 </p>
               )}
               {!busy && rows.some((r) => r.kind !== "direct") && (
-                <details open={run.demo || !!error}>
-                  <summary>Local AI options</summary>
+                <details open={model === "cloud" || run.demo || !!error}>
+                  <summary>AI suggestions</summary>
                   <ModelPicker model={model} change={pick} />
+                  {model === "cloud" && (
+                    <p>
+                      Analyze sends unmatched questions, field names, job
+                      details and relevant CV excerpts to the cloud. Direct
+                      matches stay on this device.
+                    </p>
+                  )}
                   <button
-                    disabled={pending}
+                    disabled={pending || (model === "cloud" && !cloud.linked)}
                     onClick={() => {
                       if (
                         !rows.some((r) => r.kind === "edit") ||
@@ -582,7 +601,9 @@ export function BrowserAssist({
                     }}
                   >
                     <Sparkles />
-                    Analyze with Qwen
+                    {model === "cloud"
+                      ? "Analyze with cloud AI"
+                      : "Analyze with Qwen"}
                   </button>
                 </details>
               )}
