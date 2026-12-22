@@ -25,6 +25,7 @@ execFileSync(
     "-X",
     "../public/JobAssistant-Helper.zip",
     "manifest.json",
+    "LICENSE",
     "background.js",
     "popup.html",
     "popup.js",

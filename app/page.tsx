@@ -25,7 +25,6 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import {
-  boards,
   blank,
   iso,
   flip,
@@ -46,7 +45,16 @@ import {
   type Fact,
 } from "@/lib/core";
 import { load, save, protectedByPassword, waitForSave } from "@/lib/vault";
-import { endpointFor, readBoard } from "@/lib/boards";
+import { Coverage, FeedTools, Stamp, Eligibility } from "./discovery";
+import {
+  cycle,
+  reconcile,
+  priorityBoards,
+  readRadar,
+  isExpired,
+  type BoardReport,
+} from "@/lib/discovery";
+import { endpointFor, readBoard, track2028 } from "@/lib/boards";
 import { type Action, relevant } from "@/lib/assistant";
 import { asText, loadReference, type Resume } from "@/lib/resume";
 import { exportPdf } from "@/lib/cv-layout";
@@ -117,6 +125,8 @@ export default function Page() {
     [fact, editFact] = useState<Fact>(),
     [app, editApp] = useState<Application>(),
     [status, changeStatus] = useState("");
+  const [feedView, feed] = useState(""),
+    [reports, report] = useState<BoardReport[]>([]);
   const [queued, tab] = useState(false),
     [sort, setSort] = useState("Recommended"),
     [filters, showFilters] = useState(false),
@@ -306,7 +316,9 @@ export default function Page() {
       const a = state.current;
       if (
         a.alerts &&
-        (!a.lastScan || Date.now() - Date.parse(a.lastScan) > 12 * 3600000) &&
+        (!a.lastScan ||
+          (a.discovery !== false && !a.cloudScan && a.unseen === undefined) ||
+          Date.now() - Date.parse(a.lastScan) > cycle) &&
         !document.hidden
       )
         scheduledScan();
@@ -325,73 +337,76 @@ export default function Page() {
     running.current = true;
     setBusy(true);
     try {
-      const sources = [...state.current.sources],
-        ok: Record<string, Job[]> = {};
+      const initial = state.current,
+        wide = initial.discovery !== false;
+      const sources = [
+        ...new Set([...initial.sources, ...(wide ? priorityBoards : [])]),
+      ];
       if (!sources.length) {
-        message("Select job boards in Settings.");
+        message("Select employers or turn on cloud discovery in Settings.");
         return;
       }
-      const scanOne = async () => {
+      const ok: Record<string, Job[]> = {};
+      const directory = wide
+        ? readRadar().catch(() => undefined)
+        : Promise.resolve(undefined);
+      const worker = async () => {
         while (sources.length) {
           const name = sources.shift()!;
           try {
-            const r = await fetch(
-              "/api/jobs?company=" + encodeURIComponent(name),
-              { signal: AbortSignal.timeout(18000) },
+            const res = await fetch(
+              "/api/jobs?company=" +
+                encodeURIComponent(name) +
+                (silent ? "" : "&live=1"),
+              {
+                cache: "no-store",
+                signal: AbortSignal.timeout(
+                  priorityBoards.includes(name) ? 65000 : 24000,
+                ),
+              },
             );
-            if (!r.ok) throw Error();
-            const result = (await r.json()) as { jobs: unknown };
-            ok[name] = parseJobs(result.jobs);
+            if (!res.ok) throw Error();
+            const data = (await res.json()) as {
+              jobs: unknown;
+              updated?: string;
+              stale?: boolean;
+            };
+            ok[name] = parseJobs(data.jobs).map((j) => ({
+              ...j,
+              stale: !!data.stale,
+              checked: data.updated || j.checked || new Date().toISOString(),
+            }));
           } catch {
             try {
-              const direct = await fetch(endpointFor(name), {
+              const r = await fetch(endpointFor(name), {
                 credentials: "omit",
                 referrerPolicy: "no-referrer",
-                signal: AbortSignal.timeout(14000),
+                signal: AbortSignal.timeout(15000),
               });
-              if (direct.ok)
-                ok[name] = parseJobs(await readBoard(direct, name));
-            } catch {}
+              if (r.ok)
+                ok[name] = parseJobs(await readBoard(r, name)).map((j) => ({
+                  ...j,
+                  checked: new Date().toISOString(),
+                }));
+            } catch {
+              /* retain older results with a warning */
+            }
           }
         }
       };
-      await Promise.all([scanOne(), scanOne(), scanOne()]);
-      const a = state.current;
-      const saved = a.jobs.filter(
-        (j) =>
-          j.source === "Manual" ||
-          a.queue.includes(j.id) ||
-          a.drafts[j.id] ||
-          (a.sources.includes(j.company) && !ok[j.company]),
-      );
-      const fresh = a.sources
-        .flatMap((name) => ok[name] || [])
-        .filter((j) => !a.hidden.includes(j.id));
-      const info =
-        Object.keys(ok).length +
-        " of " +
-        a.sources.length +
-        " boards checked. " +
-        fresh.length +
-        " listings returned." +
-        (a.sources.some((n) => !ok[n])
-          ? " Unavailable: " +
-            a.sources.filter((n) => !ok[n]).join(", ") +
-            ". Prior listings retained."
-          : "");
-      patch({
-        jobs: dedup([...fresh, ...saved]),
-        lastScan: new Date().toISOString(),
-        scanInfo: info,
-      });
+      const [radar] = await Promise.all([
+        directory,
+        worker(),
+        worker(),
+        worker(),
+        worker(),
+      ]);
+      report(radar?.reports || []);
+      const delta = reconcile(state.current, ok, radar);
+      patch(delta);
       if (!silent)
         message(
-          Object.keys(ok).length +
-            " of " +
-            a.sources.length +
-            " boards checked · " +
-            fresh.length +
-            " listings. See Scan details.",
+          delta.jobs.length + " listings · See Scan details for source status.",
         );
     } finally {
       running.current = false;
@@ -406,23 +421,20 @@ export default function Page() {
       !["Withdrawn", "Accepted"].includes(a.stage),
   );
   const removed = new Set([...v.hidden, ...v.applied.map((a) => a.job.id)]);
-  const fromLive = new Set(
-    v.jobs
-      .filter((j) => j.source !== "Manual" && j.source !== "Snapshot")
-      .map((j) => j.company),
-  );
-  const all = dedup([
+  // Legacy snapshots are retained only for an explicit save or a draft.
+  const pinned = (j: Job) => v.queue.includes(j.id) || !!v.drafts[j.id];
+  const stored = dedup([
     ...v.jobs,
-    ...seed.filter(
-      (j) =>
-        (!fromLive.has(j.company) &&
-          (!Object.hasOwn(boards, j.company) ||
-            v.sources.includes(j.company))) ||
-        v.queue.includes(j.id) ||
-        !!v.drafts[j.id],
-    ),
+    ...seed.filter(pinned).map((j) => ({ ...j, unconfirmed: true })),
   ]).filter((j) => !removed.has(j.id));
-  const queue = all.filter((j) => v.queue.includes(j.id));
+  const queue = stored.filter(
+    (j) =>
+      v.queue.includes(j.id) ||
+      (!!v.drafts[j.id] && (j.unconfirmed || isExpired(j))),
+  );
+  const all = stored.filter(
+    (j) => j.source !== "Snapshot" && !j.unconfirmed && !isExpired(j),
+  );
   const pool = matchingSkills(v);
   const hasSkills = pool.some((s) => s.level !== "Learning");
   const priority = split(v.companies).map(norm);
@@ -457,6 +469,9 @@ export default function Page() {
   }
   const filtered = (queued ? queue : all).filter(
     (j) =>
+      (queued ||
+        !feedView ||
+        (feedView === "class" ? track2028(j) : v.unseen?.includes(j.id))) &&
       relevant(j, q) &&
       (type === "All types" || type === j.type) &&
       (!remote || /remote/i.test(j.location + " " + j.mode)) &&
@@ -483,6 +498,7 @@ export default function Page() {
     type !== "All types"
   );
   function reset() {
+    feed("");
     query("");
     setType("All types");
     place("");
@@ -855,6 +871,23 @@ export default function Page() {
           />
           {page === 0 && (
             <>
+              <FeedTools
+                v={v}
+                jobs={all}
+                view={feedView}
+                busy={busy}
+                scan={() => open("scan")}
+                change={(x) => {
+                  reset();
+                  tab(false);
+                  feed(x);
+                  limit(15);
+                }}
+                clear={() => {
+                  patch({ unseen: [] });
+                  feed("");
+                }}
+              />
               <div className="tools">
                 <div className="tabs">
                   {["All jobs", "Queued"].map((t, i) => (
@@ -863,6 +896,7 @@ export default function Page() {
                       className={queued === !!i ? "selected" : ""}
                       onClick={() => {
                         tab(!!i);
+                        feed("");
                         limit(15);
                       }}
                     >
@@ -1010,6 +1044,7 @@ export default function Page() {
                           </span>
                         </div>
                         <Tags job={j} hit={f.hit} />
+                        <Stamp job={j} />
                       </div>
                       <div className="jobTools">
                         <div className="row">
@@ -1065,8 +1100,7 @@ export default function Page() {
                   Scan details
                 </button>
                 <span>
-                  Includes employer snapshots. Confirm availability on each
-                  posting.
+                  Check the employer posting for any changes before applying.
                 </span>
               </footer>
             </>
@@ -1129,12 +1163,19 @@ export default function Page() {
               Last attempt · {new Date(v.lastScan).toLocaleString()}
             </small>
           )}
+          {v.cloudScan && (
+            <small>
+              Last successful directory update ·{" "}
+              {new Date(v.cloudScan).toLocaleString()}
+            </small>
+          )}
           <p>
-            Each scan checks up to 75 roles per employer, prioritizing
-            internships and early-career technical jobs. Your list also includes
-            nine employer snapshots from December 2026. Check each link before
-            applying.
+            Selected boards contribute up to 75 priority listings each. Cloud
+            discovery adds up to four highlights per additional board, plus
+            Microsoft, Google, Amazon, Jobicy and Arbeitnow. Failed sources keep
+            earlier results for up to 48 hours. Dates may reflect an update.
           </p>
+          <Coverage rows={reports} />
           <div className="row">
             <button onClick={() => open("settings")}>Choose employers</button>
             <button
@@ -1162,6 +1203,8 @@ export default function Page() {
             </div>
           </div>
           <Tags job={selected} />
+          <Stamp job={selected} />
+          <Eligibility v={v} job={selected} open={open} />
           <small>
             {selected.source === "Snapshot"
               ? "December 2026 snapshot · Check availability"
@@ -1215,7 +1258,7 @@ export default function Page() {
           enable={enable}
           open={open}
           close={close}
-          linked={version >= 2}
+          linked={version >= 3}
         />
       )}
       {dialog === "import" && (
@@ -1246,8 +1289,8 @@ export default function Page() {
         <BrowserAssist
           job={selected}
           v={v}
-          connected={version >= 2}
-          old={linked && version < 2}
+          connected={version >= 3}
+          old={linked && version < 3}
           close={close}
           open={open}
           enable={enable}
@@ -1259,7 +1302,7 @@ export default function Page() {
           v={v}
           patch={patch}
           ai={ai}
-          linked={version >= 2}
+          linked={version >= 3}
           open={(k) => {
             if (k === "record") editApp(undefined);
             open(k);
@@ -1286,7 +1329,7 @@ export default function Page() {
           open={open}
         />
       )}
-      {dialog === "helper" && <Extension linked={version >= 2} close={close} />}
+      {dialog === "helper" && <Extension linked={version >= 3} close={close} />}
       {toast && (
         <div className="toast" role="status">
           <span>{toast}</span>

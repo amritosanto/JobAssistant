@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>JobAssistant Helper</title>
 <style>body{width:318px;margin:18px;color:#202338;font:14px/1.5 system-ui}p{overflow-wrap:anywhere;margin:10px 0}h2{margin:0;letter-spacing:-.5px}h2 span{font-weight:500;font-size:12px;color:#6445df;background:#efeaff;padding:4px 8px;border-radius:6px}button,a{box-sizing:border-box;padding:11px 13px;display:block;text-align:center;border:none;border-radius:9px;background:#f1eeff;color:#522abf;font:600 14px system-ui;margin:11px 0;text-decoration:none;width:100%;cursor:pointer}#read{background:#6842db;color:#fff}button:disabled{opacity:.55;cursor:default}small{color:#585976;font-size:13px}summary{cursor:pointer}details{margin:18px 0}#message{font-weight:550}#target{color:#82390a}#info{color:#6032c5}</style></head>
-<body><h2>JobAssistant <span>2.0</span></h2><p id="message">Start the AI browser in JobAssistant, then open this helper on the application form.</p>
+<body><h2>JobAssistant <span>3.0</span></h2><p id="message">Start the AI browser in JobAssistant, then open this helper on the application form.</p>
 <label id="target" hidden><input id="confirm" type="checkbox"> I checked this new tab and address. Use this employer form instead.</label>
-<button disabled id="read">Read form with JobAssistant</button><small>Only visible questions and choices go to your JobAssistant tab. Review the proposed answers there before filling. You submit the application yourself.</small>
+<button disabled id="read">Read or resume application</button><small>Automatic mode fills supported steps on this site. Review mode lets you choose answers. Check the application and submit it yourself.</small>
 <p role="status" id="info"></p><details><summary>Optional monitoring</summary>
 <button id="mail">Enable Gmail checks</button><small>Check visible Gmail rows every 30 minutes. Send matching snippets to your open JobAssistant tab only.</small>
-<button id="jobs">Enable job alerts</button><small>Check selected employer boards every 12 hours while the browser runs.</small></details>
+<button id="jobs">Enable job alerts</button><small>Check selected employer boards every 6 hours while the browser runs.</small></details>
 <a target="_blank" id="app" href="https://jobassistant-desk.sheerring33.chatgpt.site">Open JobAssistant</a>
 <script src="popup.js"></script></body></html>

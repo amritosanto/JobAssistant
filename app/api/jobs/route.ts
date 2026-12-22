@@ -1,28 +1,27 @@
 import { boards } from "@/lib/core";
-import { endpointFor, readBoard } from "@/lib/boards";
+import { getBoard, collect } from "../feed/store";
 export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
-  const board = new URL(req.url).searchParams.get("company") || "";
+  const url = new URL(req.url),
+    board = url.searchParams.get("company") || "";
   if (!Object.hasOwn(boards, board))
     return Response.json({ error: "Unknown source" }, { status: 400 });
-  const endpoint = endpointFor(board);
+  const cached = await getBoard(board).catch(() => null);
+  const headers = { "Cache-Control": "private, no-store" };
+  if (cached && !url.searchParams.has("live") && !cached.stale)
+    return Response.json(cached, { headers });
   try {
-    const r = await fetch(endpoint, {
-      signal: AbortSignal.timeout(14000),
-      redirect: "error",
-      headers: { Accept: "application/json" },
-      cf: { cacheTtl: 2700, cacheEverything: true },
-    } as RequestInit);
-    if (!r.ok) throw Error();
-    const jobs = await readBoard(r, board);
+    const jobs = await collect(board);
     return Response.json(
-      { jobs },
-      { headers: { "Cache-Control": "private, max-age=600" } },
+      { jobs, updated: new Date().toISOString(), stale: false },
+      { headers },
     );
   } catch {
-    return Response.json(
-      { error: "Board temporarily unavailable" },
-      { status: 502 },
-    );
+    return cached
+      ? Response.json({ ...cached, stale: true }, { headers })
+      : Response.json(
+          { error: "Board temporarily unavailable" },
+          { status: 502 },
+        );
   }
 }

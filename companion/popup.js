@@ -24,7 +24,11 @@ async function start() {
     return;
   const origin = new URL(tab.url).origin;
   if (origin === new URL($("app").href).origin) return;
-  const changed = tab.id !== run.target || origin !== run.origin;
+  const changed =
+    tab.id !== run.target ||
+    origin !== run.origin ||
+    (run.auto &&
+      (run.url ? run.url !== tab.url.split(/[?#]/)[0] : !!run.tenant));
   $("message").textContent = run.company + " · " + origin;
   $("target").hidden = !changed;
   $("read").disabled = changed;

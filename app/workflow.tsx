@@ -1,3 +1,4 @@
+import { Eligibility, Stamp } from "./discovery";
 import { useState } from "react";
 import {
   Download,
@@ -63,7 +64,7 @@ export function JobForm({
           required={required}
           maxLength={600}
           placeholder={hint}
-          defaultValue={job?.[key] || ""}
+          defaultValue={String(job?.[key] || "")}
         />
       </label>
     );
@@ -256,8 +257,8 @@ export function Apply({
               AI browser
             </h3>
             <p>
-              Read the application, suggest answers and fill the fields you
-              approve.
+              Fill supported steps with your saved details, attach your CV and
+              stop for your final review.
             </p>
           </div>
           <button className="primary" onClick={() => open("browser")}>
@@ -267,6 +268,8 @@ export function Apply({
       )}
       {step === 0 && (
         <>
+          <Stamp job={j} />
+          <Eligibility job={j} v={v} open={open} />
           <div className="notice">
             <strong>
               {match.hit.length} of {j.skills.length} skills on your profile or
@@ -403,8 +406,9 @@ export function Apply({
       {step === 2 && (
         <>
           <p>
-            Open the official posting, attach your reviewed CV and any required
-            originals, then review and submit on the employer’s site.
+            Use the AI browser above or open the posting yourself. Check the
+            answers, CV and other attachments before submitting on the
+            employer’s site.
           </p>
           <Posting job={j} />
           <details>
@@ -846,17 +850,17 @@ export function Extension({ linked, close }: Close & { linked: boolean }) {
           : "Optional desktop extension for Chrome and Edge."}
       </div>
       <p>
-        Use the AI browser to read a job form, review AI suggestions, fill
-        selected fields or look for hiring updates in visible Gmail rows. It
+        Use the AI browser to fill application steps and attach your CV. You can
+        also review each answer first or opt in to Gmail checks. The helper
         never submits a form, sends email or reads passwords.
       </p>
       <a
         className="btn primary"
-        href="/JobAssistant-Helper.zip?v=2"
+        href="/JobAssistant-Helper.zip?v=3"
         download="JobAssistant-Helper.zip"
       >
         <Download />
-        Download helper 2.0
+        Download helper 3.0
       </a>
       <ol>
         <li>
@@ -864,14 +868,14 @@ export function Extension({ linked, close }: Close & { linked: boolean }) {
         </li>
         <li>
           Enable Developer mode, choose Load unpacked and select the extracted
-          folder. If you already installed version 1, replace the files in its
-          folder and click Reload on its extension card. Refresh JobAssistant.
+          folder. If you already installed an older version, replace the files
+          in its folder and click Reload on its extension card. Refresh
+          JobAssistant.
         </li>
         <li>
-          Choose Apply, open AI browser and start a session. On the employer
-          form, click the extension and choose Read form with JobAssistant.
-          Approve the suggested answers individually. Complete the final
-          submission yourself.
+          Choose Apply, open AI browser and select Fill application. If site
+          access is needed, click the extension and choose Read or resume
+          application. Check the answers and submit yourself.
         </li>
         <li>
           For email, opt in from the extension. Keep a Gmail inbox or search
@@ -881,8 +885,9 @@ export function Extension({ linked, close }: Close & { linked: boolean }) {
         </li>
         <li>
           For new job alerts with this tab closed, enable job alerts in the
-          extension. It checks selected public boards every 12 hours while the
-          browser runs. A badge shows new listings since the previous check.
+          extension. It checks selected boards from the original 18 employers
+          every 6 hours while the browser runs. A badge shows new listings since
+          the previous check.
         </li>
       </ol>
       <small>

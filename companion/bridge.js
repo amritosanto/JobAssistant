@@ -7,6 +7,7 @@ const allowed = [
   "ja-boards",
   "ja-forget",
   "ja-start",
+  "ja-auto",
   "ja-rescan",
   "ja-write",
   "ja-focus",
@@ -43,6 +44,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       "ja-scanned",
       "ja-opened",
       "ja-form",
+      "ja-progress",
       "ja-filled",
       "ja-failed",
     ].includes(msg?.kind)

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
-import { plan, analyze, profileChoices } from "../lib/form-plan.ts";
+import { forAutoFill, pdfForApplication } from "../lib/autofill.ts";
+import { plan, analyze, profileChoices, localPlan } from "../lib/form-plan.ts";
 const { JSDOM } = createRequire(
   new URL("../deps/package.json", import.meta.url),
 )("jsdom");
@@ -199,7 +200,7 @@ test("extension routes a form back to the initiating document and enforces origi
     tabs: {
       onRemoved: { addListener() {} },
       create: async (opt) => ({ id: 6, url: opt.url }),
-      get: async (id) => ({ id, url: w.location.href }),
+      get: async (id) => ({ id, url: w.location.href, status: "complete" }),
       sendMessage: async (id, msg, opt) => {
         assert.equal(id, 5);
         assert.equal(opt.documentId, "app-doc");
@@ -239,7 +240,7 @@ test("extension routes a form back to the initiating document and enforces origi
       },
     },
   };
-  runInNewContext(source("background.js"), { chrome, crypto, URL });
+  runInNewContext(source("background.js"), { chrome, crypto, URL, setTimeout });
   const send = (kind, data = {}, from = sender) =>
     new Promise((reply) =>
       handler({ session: "S", kind, ...data }, from, reply),
@@ -276,6 +277,55 @@ test("extension routes a form back to the initiating document and enforces origi
   assert.equal(events.at(-1).scan.existing, 1);
   assert.ok((await send("ja-stop")).ok);
   assert.equal((await send("ja-rescan")).ok, false);
+  // Use the actual service worker and the bundled content script together.
+  let submits = 0;
+  d.body.innerHTML =
+    '<form><label>First name<input required></label><label>Last name<input required></label><button type="button">Next</button></form>';
+  d.querySelector("button").onclick = () => {
+    assert.deepEqual(
+      [...d.querySelectorAll("input")].map((i) => i.value),
+      ["Example", "Tester"],
+    );
+    d.body.innerHTML =
+      "<form><label>Which university do you attend?<input required></label><label>Describe a project<textarea></textarea></label><button>Submit application</button></form>";
+    d.querySelector("button").onclick = () => submits++;
+  };
+  assert.ok(
+    (
+      await send("ja-start", {
+        url: w.location.href,
+        auto: true,
+        company: "Example",
+      })
+    ).ok,
+  );
+  assert.ok((await send("connect", request, popup)).ok);
+  const auto = async () => {
+    const { scan, token } = events.at(-1);
+    const values = forAutoFill(
+      localPlan(plan(scan.fields, candidate), candidate, role, ""),
+    );
+    const res = await send("ja-auto", {
+      token,
+      values,
+      labels: scan.fields.map((f) => f.label),
+    });
+    assert.ok(res.ok, res.error);
+  };
+  await auto();
+  assert.equal(events.at(-1).scan.step, 2);
+  await auto();
+  assert.equal(events.at(-1).pause, true);
+  assert.match(events.at(-1).notice, /final/);
+  assert.equal(d.querySelector("input").value, "School XYZ");
+  assert.match(d.querySelector("textarea").value, /Python library/);
+  assert.equal(submits, 0);
+  assert.doesNotMatch(
+    JSON.stringify(cache),
+    /School XYZ|Python library|tester@example/,
+  );
+  assert.ok((await send("ja-stop")).ok);
+  w.close();
 });
 
 test("generated claims cannot enter answers and missing evidence stays blank", async () => {
@@ -316,4 +366,107 @@ test("generated claims cannot enter answers and missing evidence stays blank", a
     () => true,
   );
   assert.equal(empty.value, "");
+});
+
+test("ambiguous next steps, incomplete forms and final actions are never clicked", () => {
+  for (const html of [
+    "<button>Next</button>",
+    '<button type="submit">Continue</button>',
+    '<button type="button" id="submitApplication">Next</button>',
+    '<button type="button">Submit application</button>',
+    '<button type="button">Next</button><button type="button">Continue</button>',
+    '<button type="button">Next</button><button>Apply</button>',
+    '<input required><button type="button">Next</button>',
+    '<input type="checkbox" aria-required="true"><button type="button">Next</button>',
+    '<input type="password"><button type="button">Next</button>',
+    '<input type="text" aria-invalid="true"><button type="button">Continue</button>',
+  ]) {
+    const { w, d } = fresh('<form><input value="Test">' + html + "</form>");
+    let clicks = 0;
+    d.addEventListener("click", () => clicks++);
+    assert.equal(w.JAReader.advance(d).moved, false, html);
+    assert.equal(clicks, 0);
+    w.close();
+  }
+});
+test("CV answers, arbitrary approved labels and an exact combobox option work without an API", async () => {
+  const { w, d, reader } = fresh(
+    '<form id="newsletter"><label>Email<input></label></form><label>GitHub<input></label><label>Country<input role="combobox" aria-controls="choices"></label><div id="choices"><div role="option">Canada</div><div role="option">India</div></div><label>Conference name<input></label><label>Referee email address<input></label>',
+  );
+  const v = {
+    ...candidate,
+    general: {
+      contacts: [{ text: "Github", url: "https://github.com/example" }],
+      sections: [],
+    },
+    facts: [
+      ...candidate.facts,
+      { label: "Country", value: "India" },
+      { label: "Conference name", value: "Example Conf" },
+    ],
+  };
+  const fields = reader.inspect("a").fields;
+  assert.equal(fields.length, 4);
+  let choice = "";
+  d.querySelector("#choices").onclick = (e) => (choice = e.target.textContent);
+  const values = forAutoFill(localPlan(plan(fields, v), v, role, ""));
+  assert.deepEqual(
+    Array.from(values, (r) => r.value),
+    ["https://github.com/example", "India", "Example Conf"],
+  );
+  const result = await reader.fill("a", values);
+  assert.equal(result.filled.length, 3);
+  assert.equal(choice, "India");
+  assert.equal(d.querySelector("form input").value, "");
+  w.close();
+});
+test("only a single matching empty resume field receives a chosen PDF", async () => {
+  const { w, d } = fresh(
+    '<label>Resume<input accept=".pdf" type="file"></label><label>Cover letter<input type="file"></label>',
+  );
+  const file = new File(["%PDF-1.7 demo"], "test.pdf", {
+    type: "application/pdf",
+  });
+  const b64 = await pdfForApplication(undefined, file);
+  await assert.rejects(
+    pdfForApplication(undefined, new File(["no"], "test.pdf")),
+  );
+  w.DataTransfer = class {
+    files = [];
+    items = { add: (f) => this.files.push(f) };
+  };
+  const el = d.querySelector("input");
+  Object.defineProperty(el, "files", { value: [], writable: true });
+  assert.equal(w.JAReader.describePage(d).attachment, true);
+  assert.equal(w.JAReader.attachResume(d, b64), true);
+  assert.equal(el.files[0].name, "Resume.pdf");
+  assert.equal(d.querySelectorAll("input")[1].files.length, 0);
+  assert.equal(w.JAReader.attachResume(d, b64), false);
+  d.body.innerHTML =
+    '<label>CV<input type="file"></label><label>Resume<input type="file"></label>';
+  assert.equal(w.JAReader.attachResume(d, b64), false);
+  w.close();
+});
+test("direct application paths keep job identity and do not route unrelated sites", () => {
+  const sourceText = source("background.js");
+  const functions = sourceText.slice(
+    sourceText.indexOf("function tenant("),
+    sourceText.indexOf("async function indicator("),
+  );
+  const { tenant, applicationURL } = runInNewContext(
+    functions + ";({tenant,applicationURL})",
+    { URL },
+  );
+  const path = "/abc/abcde123-3333-4444-aaaa-0123456789ab";
+  for (const [host, end] of [
+    ["jobs.lever.co", "/apply"],
+    ["jobs.ashbyhq.com", "/application"],
+    ["roles.example.org", ""],
+  ]) {
+    const url = new URL("https://" + host + path);
+    const initial = tenant(url);
+    assert.equal(applicationURL(url), "https://" + host + path + end);
+    assert.equal(tenant(url), initial);
+    if (end) assert.notEqual(initial, tenant("https://" + host + "/abc/other"));
+  }
 });

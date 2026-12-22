@@ -509,6 +509,7 @@ export function Preferences({
     [loading, wait] = useState(false),
     [pending, preview] = useState<Vault | null>(null),
     [saving, busy] = useState(false);
+  const [searchBoards, setSearchBoards] = useState("");
   const [pw, protect] = useState(protectedByPassword);
   const cloud = useCloud();
   const [model, pick] = useState<ModelSize>(() => currentModel() || "cloud");
@@ -559,19 +560,42 @@ export function Preferences({
         location preference, early-career AI roles in India get a small boost.
         Add a job manually for employers without a supported board.
       </small>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={v.discovery !== false}
+          onChange={() => patch({ discovery: v.discovery === false })}
+        />
+        Cloud discovery · {Object.keys(boards).length} sources
+      </label>
+      <small>
+        Include directory highlights and dedicated search feeds. Select
+        additional employers below for deeper coverage. Use Scan jobs after
+        changes.
+      </small>
       <details>
         <summary>Employer boards · {v.sources.length} selected</summary>
-        <div className="twoCol">
-          {Object.keys(boards).map((b) => (
-            <label key={b} className="check">
-              <input
-                type="checkbox"
-                checked={v.sources.includes(b)}
-                onChange={() => patch({ sources: flip(v.sources, b) })}
-              />
-              {b}
-            </label>
-          ))}
+        <input
+          placeholder="Find an employer"
+          aria-label="Find an employer"
+          value={searchBoards}
+          onChange={(e) => setSearchBoards(e.target.value)}
+        />
+        <div className="twoCol" style={{ maxHeight: 280, overflowY: "auto" }}>
+          {Object.keys(boards)
+            .filter((b) =>
+              b.toLowerCase().includes(searchBoards.trim().toLowerCase()),
+            )
+            .map((b) => (
+              <label key={b} className="check">
+                <input
+                  type="checkbox"
+                  checked={v.sources.includes(b)}
+                  onChange={() => patch({ sources: flip(v.sources, b) })}
+                />
+                {b}
+              </label>
+            ))}
         </div>
       </details>
       <label className="check">
@@ -580,7 +604,7 @@ export function Preferences({
           checked={v.alerts}
           onChange={() => patch({ alerts: !v.alerts })}
         />
-        Scan on open and every 12 hours while active
+        Sync on open when due and every 6 hours while active
       </label>
       <hr />
       <h3>AI provider</h3>
@@ -624,7 +648,7 @@ export function Preferences({
       </button>
       {status && <small>{status}</small>}
       <button onClick={() => open("helper")}>
-        {linked ? "Browser helper 2.0 connected" : "Set up AI browser helper"}
+        {linked ? "Browser helper 3.0 connected" : "Set up AI browser helper"}
       </button>
       <hr />
       <h3>

@@ -17,6 +17,7 @@ import { type Scan, type Result, makeReader } from "@/lib/form-reader";
 import {
   type Proposal,
   analyze,
+  localPlan,
   plan,
   profileChoices,
   fitValue,
@@ -31,6 +32,7 @@ import {
   infer,
   type ModelSize,
 } from "@/lib/engine";
+import { forAutoFill, pdfForApplication } from "@/lib/autofill";
 import { Modal } from "./ui";
 
 type Run = {
@@ -40,6 +42,7 @@ type Run = {
   scan?: Scan;
   report?: Result;
   demo: boolean;
+  auto?: boolean;
 };
 type Props = {
   job: Job;
@@ -191,6 +194,14 @@ export function BrowserAssist({
     [note, show] = useState(""),
     [error, fail] = useState(""),
     [pending, setPending] = useState(false);
+  const [attach, toggleAttach] = useState(!!v.general),
+    [chosen, choose] = useState<File>(),
+    [assist, toggleAI] = useState(
+      !!currentModel() && currentModel() !== "cloud",
+    ),
+    [progress, log] = useState<string[]>([]),
+    [paused, pause] = useState(false),
+    [partial, warn] = useState("");
   const live = useRef(""),
     generation = useRef(0),
     root = useRef<HTMLDivElement>(null),
@@ -201,6 +212,9 @@ export function BrowserAssist({
     if (live.current) post(live.current, "ja-stop");
     live.current = "";
     set(null);
+    log([]);
+    pause(false);
+    warn("");
     reader.current = null;
     setBusy("");
     propose([]);
@@ -273,6 +287,75 @@ export function BrowserAssist({
       if (active()) setBusy("");
     }
   }
+  async function automate(r: Run, skipExtraModel = false) {
+    const scan = r.scan!;
+    const id = ++generation.current,
+      active = () => id === generation.current && r.session === live.current;
+    pause(false);
+    setPending(false);
+    set(r);
+    fail("");
+    show("Reading the application…");
+    const draft = v.drafts[job.id] ?? tailor(v, job);
+    let rows = localPlan(plan(scan.fields, v), v, job, draft);
+    let pdf = "";
+    try {
+      if (
+        !skipExtraModel &&
+        assist &&
+        (model !== "cloud" || cloud.linked) &&
+        rows.some((p) => p.kind === "question")
+      ) {
+        setBusy("Matching answers to your profile…");
+        await loadModel((s) => {
+          if (active()) setBusy(s);
+        }, model);
+        if (!active()) return;
+        enable(true);
+        rows = await analyze(
+          rows,
+          v,
+          job,
+          draft,
+          model === "cloud" ? cloudBatch : infer,
+          (s) => {
+            if (active()) setBusy(s);
+          },
+          active,
+          model === "cloud",
+        );
+      }
+    } catch (e) {
+      if (active())
+        warn(
+          (e instanceof Error ? e.message : "AI unavailable.") +
+            " Continuing with confirmed facts.",
+        );
+    }
+    if (!active()) return;
+    if (scan.attachment && attach) {
+      setBusy("Preparing your CV…");
+      try {
+        pdf = await pdfForApplication(v.general, chosen);
+      } catch (e) {
+        if (active())
+          warn(e instanceof Error ? e.message : "Attach the CV manually.");
+      }
+    }
+    if (!active()) return;
+    const values = forAutoFill(rows);
+    setBusy("");
+    propose(rows);
+    show("Filling supported answers…");
+    setPending(true);
+    post(r.session, "ja-auto", {
+      token: r.token,
+      values,
+      pdf,
+      expectCV: !!scan.attachment && attach,
+      labels: scan.fields.map((f) => f.label),
+    });
+  }
   const receive = useEffectEvent((e: MessageEvent) => {
     if (
       e.source !== window ||
@@ -285,16 +368,53 @@ export function BrowserAssist({
       return;
     const m = e.data;
     if (m.kind === "ja-failed") {
+      generation.current++;
+      pause(true);
+      setBusy("");
+      show("");
       fail(m.notice);
       setPending(false);
     }
     if (m.kind === "ja-opened") {
       setPending(false);
       show(
-        "Open the employer’s application form, click the JobAssistant Helper extension and choose “Read form with JobAssistant”. This tab will reopen for review.",
+        run.auto
+          ? "Opening the application. If the form needs access, click JobAssistant Helper in the employer tab and choose Read or resume application."
+          : "Open the employer’s application form, click the JobAssistant Helper extension and choose “Read or resume application”. This tab will reopen for review.",
       );
     }
+    if (m.kind === "ja-progress" && run.auto) {
+      setPending(false);
+      setBusy("");
+      pause(!!m.pause);
+      show(m.notice || "");
+      if (m.report)
+        log((old) => [
+          ...old,
+          "Step " +
+            (run.scan?.step || 1) +
+            " · " +
+            m.report.filled.length +
+            " filled" +
+            (m.report.attached ? " · CV attached" : "") +
+            (m.report.skipped.length
+              ? " · " + m.report.skipped.length + " skipped"
+              : "") +
+            (m.report.remaining.length
+              ? " · Check " + m.report.remaining.slice(0, 5).join(", ")
+              : ""),
+        ]);
+    }
     if (m.kind === "ja-form" && Array.isArray(m.scan?.fields)) {
+      if (run.auto) {
+        void automate({
+          ...run,
+          token: m.token,
+          origin: m.origin,
+          scan: m.scan,
+        });
+        return;
+      }
       void inspect(
         {
           ...run,
@@ -335,7 +455,7 @@ export function BrowserAssist({
     }, 20000);
     return () => clearTimeout(timeout);
   }, [pending]);
-  function begin(demo: boolean) {
+  function begin(demo: boolean, auto = false) {
     cancel();
     const session = crypto.randomUUID(),
       r = {
@@ -343,12 +463,13 @@ export function BrowserAssist({
         token: "",
         origin: demo ? "Sample form" : new URL(job.url).origin,
         demo,
+        auto,
       };
     set(r);
     if (!demo) {
       live.current = session;
       setPending(true);
-      post(session, "ja-start", { company: job.company, url: job.url });
+      post(session, "ja-start", { company: job.company, url: job.url, auto });
     }
   }
   function sampleScan() {
@@ -361,7 +482,11 @@ export function BrowserAssist({
   function action(kind: string) {
     if (run) {
       fail("");
-      if (kind !== "ja-focus") setPending(true);
+      if (kind !== "ja-focus") {
+        setPending(true);
+        pause(false);
+        show("Rescanning…");
+      }
       post(run.session, kind);
     }
   }
@@ -413,12 +538,13 @@ export function BrowserAssist({
               <Globe />
               <b>Open the role</b>
               <small>
-                Go to the form and click the helper in your browser toolbar.
+                Supported portals open directly. On other sites, click the
+                toolbar helper to grant access.
               </small>
             </div>
             <div>
               <SquarePen />
-              <b>Review suggestions</b>
+              <b>Fill each step</b>
               <small>
                 AI matches unfamiliar questions to saved facts and picks CV
                 examples for drafts.
@@ -426,9 +552,10 @@ export function BrowserAssist({
             </div>
             <div>
               <FileCheck2 />
-              <b>Fill selected fields</b>
+              <b>Review and submit</b>
               <small>
-                Check the result on the employer’s site. Only you can submit.
+                Check the details and submit yourself. The helper stops at the
+                final button.
               </small>
             </div>
           </div>
@@ -436,7 +563,7 @@ export function BrowserAssist({
             <div className="setupHelper">
               <h3>
                 {old
-                  ? "Update your helper to version 2"
+                  ? "Update your helper to version 3"
                   : "Install the free browser helper"}
               </h3>
               <p>
@@ -446,11 +573,11 @@ export function BrowserAssist({
               </p>
               <a
                 className="btn primary"
-                href="/JobAssistant-Helper.zip?v=2"
+                href="/JobAssistant-Helper.zip?v=3"
                 download="JobAssistant-Helper.zip"
               >
                 <Download />
-                Download helper 2.0
+                Download helper 3.0
               </a>
             </div>
           )}
@@ -467,13 +594,82 @@ export function BrowserAssist({
               answers. The practice form works without a profile.
             </p>
           )}
-          <ModelPicker model={model} change={pick} />
+          <section className="automaticOptions">
+            <h3>Automatic filling</h3>
+            <p>
+              Built-in AI matches questions to saved facts and CV evidence
+              without a GPU or account. The helper follows clear Next buttons.
+              Complete sign-ins, verification, declarations and missing
+              information yourself. The employer may save responses as they are
+              typed.
+            </p>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={assist}
+                onChange={() => toggleAI(!assist)}
+              />
+              Use an additional language model for unmatched questions
+            </label>
+            {assist && (
+              <>
+                <ModelPicker model={model} change={pick} />
+                {model === "cloud" && (
+                  <small>
+                    For each step, send unmatched question labels, job details
+                    and selected CV excerpts to OpenRouter. If unavailable,
+                    filling continues with saved facts.
+                  </small>
+                )}
+              </>
+            )}
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={attach}
+                onChange={() => toggleAttach(!attach)}
+              />
+              Attach a résumé to a matching PDF field
+            </label>
+            {attach && (
+              <>
+                <small>
+                  {chosen
+                    ? "Selected PDF · " + chosen.name
+                    : v.general
+                      ? "Your general CV will be attached unless you choose another PDF."
+                      : "Choose your résumé PDF."}
+                </small>
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  aria-label="Choose résumé PDF"
+                  onChange={(e) => choose(e.target.files?.[0])}
+                />
+              </>
+            )}
+            <small>
+              Destination ·{" "}
+              {job.url
+                ? new URL(job.url).hostname
+                : "Add the employer link first"}
+            </small>
+          </section>
           <div className="row wrap">
             {connected && job.url && (
-              <button className="primary" onClick={() => begin(false)}>
-                <MonitorCheck />
-                Start AI browser
-              </button>
+              <>
+                <button
+                  className="primary"
+                  disabled={attach && !chosen && !v.general}
+                  onClick={() => begin(false, true)}
+                >
+                  <MonitorCheck />
+                  Fill application
+                </button>
+                <button onClick={() => begin(false)}>
+                  Review each answer first
+                </button>
+              </>
             )}
             <button onClick={() => begin(true)}>
               <BookOpen />
@@ -487,9 +683,8 @@ export function BrowserAssist({
             <p>Save an HTTPS posting URL to connect to an employer.</p>
           )}
           <small>
-            Direct matches are made on your device. Cloud analysis is optional
-            after each scan. Only selected responses are filled. A site may save
-            fields as soon as they are entered.
+            Automatic mode runs for up to 12 steps or 30 minutes. Keep this tab
+            open. You can end the session at any time.
           </small>
         </>
       )}
@@ -515,6 +710,24 @@ export function BrowserAssist({
               Scan sample form
             </button>
           )}
+          {run.auto && (
+            <section className="automaticOptions">
+              <b>{paused ? "Your review" : "Automatic filling"}</b>
+              {progress.map((t, i) => (
+                <small key={i}>{t}</small>
+              ))}
+              {partial && <small role="alert">{partial}</small>}
+              {paused && (
+                <button
+                  disabled={pending || !!busy}
+                  onClick={() => action("ja-rescan")}
+                >
+                  Resume after my edits
+                </button>
+              )}
+              <small>Only you can submit this application.</small>
+            </section>
+          )}
           {note && <p role="status">{note}</p>}
           {error && (
             <p className="danger" role="alert">
@@ -532,11 +745,14 @@ export function BrowserAssist({
               {busy}{" "}
               <button
                 className="link"
+                disabled={busy === "Preparing your CV…"}
                 onClick={() => {
                   generation.current++;
+                  if (run.auto) pause(true);
                   if (model === "cloud") stopCloud();
                   setBusy("");
-                  show("Showing direct profile matches only.");
+                  if (run.auto && run.scan) void automate(run, true);
+                  else show("Showing direct profile matches only.");
                 }}
               >
                 Skip AI suggestions
@@ -548,7 +764,7 @@ export function BrowserAssist({
               <button disabled={pending} onClick={() => action("ja-focus")}>
                 View employer tab
               </button>
-              {run.token && (
+              {run.token && !run.auto && (
                 <button
                   disabled={pending || !!busy}
                   onClick={() => action("ja-rescan")}
@@ -559,7 +775,7 @@ export function BrowserAssist({
               )}
             </div>
           )}
-          {scan && !done && (
+          {scan && !done && !run.auto && (
             <>
               <div className="scanCounts">
                 <span>

@@ -1481,3 +1481,28 @@ dialog::backdrop,
 .cloudAllowance{display:grid;gap:6px;padding:10px 12px;border:1px solid #e0dcf6;border-radius:10px;background:#fff;color:#443a70;font-size:.85rem}
 .cloudAllowance button{padding:6px 10px;min-height:30px;font-size:.82rem}
 .cloudAllowance small[role="status"]{color:#714213}
+
+.feedTools{background:#fbfaff;border:1px solid #e6e1f7;margin:0 0 15px;padding:9px 12px;border-radius:14px}
+.feedTop,.feedStatus,.eligibility>b,.stamp{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.feedTop button{font-size:.83rem;min-height:32px;padding:7px 11px;border-radius:9px}
+.feedTop button svg,.eligibility>b svg{width:16px;height:16px}
+.feedTop .feedStatus{background:transparent;border:none;box-shadow:none;color:#635380;margin-right:auto;padding-inline:3px}
+.feedStatus>svg:first-child{color:#198266}
+.feedTop .feedStatus span,.stamp{color:#726d87;font-size:.75rem;font-weight:450}
+.feedTools small{display:block;line-height:1.5;margin:6px}
+.stamp{margin-top:9px;gap:5px 12px;line-height:1.45}
+.stamp strong{color:#96571c}
+.stamp .cohort{color:#6644b3}
+.sourceHistory{max-height:290px;overflow-y:auto}
+.sourceHistory>div{display:grid;grid-template-columns:1fr auto;border-bottom:1px solid #eeeaf7;padding:10px 4px;font-size:.87rem}
+.sourceHistory small{grid-column:1/-1}
+.eligibility{padding:15px;border-radius:14px;background:#f6f5ff;display:grid;gap:9px;overflow-wrap:anywhere}
+.eligibility>button{justify-self:start}
+.eligibility details{font-size:.8rem;max-height:160px;overflow:auto}
+@media(max-width:650px){.feedTop .feedStatus{width:100%;justify-content:flex-start}.stamp{font-size:.73rem}.feedTop button{font-size:.78rem}.eligibility{padding:12px}}
+
+.automaticOptions{display:grid;gap:12px;padding:16px;border:1px solid #e1ddf4;border-radius:14px;background:#faf9ff;overflow-wrap:anywhere}
+.automaticOptions h3,.automaticOptions p{margin:0}
+.automaticOptions p,.automaticOptions small{line-height:1.5}
+.automaticOptions input[type=file]{width:100%;padding:9px;background:white}
+.automaticOptions button{justify-self:start}

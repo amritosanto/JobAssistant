@@ -1,3 +1,4 @@
+import companies from "./employers.json";
 import { resumeSchema, referenceSkills } from "./resume";
 import { z } from "zod";
 
@@ -28,6 +29,12 @@ export const boards: Record<string, string> = {
   Duolingo: "g:duolingo",
   Pinterest: "g:pinterest",
   GoFundMe: "g:gofundme",
+  Microsoft: "m:microsoft",
+  Google: "s:google",
+  Amazon: "z:amazon",
+  Jobicy: "j:jobicy",
+  Arbeitnow: "r:arbeitnow",
+  ...companies,
 };
 export const stages = [
   "Pending",
@@ -88,6 +95,10 @@ const job = z.object({
   url: link,
   source: str,
   date: str,
+  board: str.optional(),
+  checked: str.optional(),
+  stale: z.boolean().optional(),
+  unconfirmed: z.boolean().optional(),
   deadline: str.optional(),
   start: str.optional(),
 });
@@ -126,6 +137,9 @@ const vault = z.object({
   chat: z.array(z.object({ q: str, a: str })),
   lastScan: str,
   scanInfo: str,
+  discovery: z.boolean().optional(),
+  unseen: strings.optional(),
+  cloudScan: str.optional(),
 });
 export type Job = z.infer<typeof job>;
 export type Skill = z.infer<typeof skill>;

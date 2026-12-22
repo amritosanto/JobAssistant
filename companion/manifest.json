@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "JobAssistant Helper",
-  "description": "Read job forms, review local AI suggestions and fill selected fields. Includes optional hiring email and job board checks.",
-  "version": "2.0.0",
+  "description": "Prepare multi-step job forms, fill saved answers, attach a selected CV and stop for your review before submission.",
+  "version": "3.0.0",
   "permissions": [
     "activeTab",
     "scripting",
@@ -10,7 +10,13 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://jobassistant-desk.sheerring33.chatgpt.site/*"
+    "https://jobassistant-desk.sheerring33.chatgpt.site/*",
+    "https://job-boards.greenhouse.io/*",
+    "https://boards.greenhouse.io/*",
+    "https://jobs.ashbyhq.com/*",
+    "https://jobs.lever.co/*",
+    "https://apply.careers.microsoft.com/*",
+    "https://www.amazon.jobs/*"
   ],
   "optional_host_permissions": [
     "https://mail.google.com/*",
