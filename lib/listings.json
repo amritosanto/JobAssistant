@@ -1,0 +1,167 @@
+[
+  {
+    "id": "applied-scientist-i-intern-jan-2027-6-months",
+    "company": "Amazon",
+    "title": "Applied Scientist I Intern",
+    "location": "Bengaluru, India",
+    "type": "Internship",
+    "mode": "6 months",
+    "skills": [
+      "Python",
+      "Machine Learning",
+      "NLP",
+      "Deep Learning",
+      "Computer Vision",
+      "Java",
+      "C++"
+    ],
+    "description": "Research and prototype ML systems with scientists. The January 2027 placement is full time. Check your academic calendar and the June 2027 to June 2028 graduation window.",
+    "url": "https://www.amazon.jobs/en/jobs/10477346/applied-scientist-i-intern-jan-2027-6-months",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "131518356678156998",
+    "company": "Google",
+    "title": "Student Researcher, BS/MS, Winter–Summer 2027",
+    "location": "United States",
+    "type": "Internship",
+    "mode": "Multiple locations",
+    "skills": [
+      "Research",
+      "Computer Science",
+      "Machine Learning"
+    ],
+    "description": "Work with a research team on an academic project. Check the US study and location conditions and the expectation that you will continue your degree. Admission is rolling and may close early.",
+    "url": "https://www.google.com/about/careers/applications/jobs/results/131518356678156998-student-researcher-bsms-wintersummer-2027",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "55150071-fce8-48f5-aea4-14ed78b83511",
+    "company": "OpenAI",
+    "title": "Software Engineer, Applied Emerging Talent (2027)",
+    "location": "San Francisco, CA",
+    "type": "Full-time",
+    "mode": "Hybrid",
+    "skills": [
+      "Python",
+      "React",
+      "JavaScript",
+      "PostgreSQL",
+      "Machine Learning"
+    ],
+    "description": "Build user-facing AI products with research, design and engineering. The posting targets early-career software engineers with up to one year of relevant experience.",
+    "url": "https://jobs.ashbyhq.com/openai/55150071-fce8-48f5-aea4-14ed78b83511",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "7723230003",
+    "company": "Enterpret",
+    "title": "Machine Learning Intern",
+    "location": "Bengaluru, India",
+    "type": "Internship",
+    "mode": "On-site",
+    "skills": [
+      "Python",
+      "LLMs",
+      "Retrieval",
+      "Machine Learning",
+      "Fine-tuning"
+    ],
+    "description": "Build and evaluate LLM features for customer feedback. Be ready to discuss debugging, retrieval or evaluation and full-time availability in Bengaluru.",
+    "url": "https://job-boards.greenhouse.io/enterpret/jobs/7723230003",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "6143238004",
+    "company": "Figma",
+    "title": "Software Engineer Intern (Summer 2027)",
+    "location": "San Francisco or New York, US",
+    "type": "Internship",
+    "mode": "Summer 2027",
+    "skills": [
+      "Software Engineering",
+      "Backend",
+      "Infrastructure"
+    ],
+    "description": "Work alongside a mentor on product features or infrastructure. Choose an engineering area and confirm available start dates with the employer.",
+    "url": "https://job-boards.greenhouse.io/figma/jobs/6143238004",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "8245197",
+    "company": "Cloudflare",
+    "title": "Software Engineer Intern (2027)",
+    "location": "Lisbon, Portugal",
+    "type": "Internship",
+    "mode": "On-site",
+    "skills": [
+      "Python",
+      "Go",
+      "Rust",
+      "TypeScript",
+      "JavaScript",
+      "C++"
+    ],
+    "description": "Join a team building internet infrastructure, APIs or web interfaces. Check winter and summer dates, location and authorization requirements.",
+    "url": "https://job-boards.greenhouse.io/cloudflare/jobs/8245197",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "8380488",
+    "company": "GoFundMe",
+    "title": "Data Science Intern, Master’s or PhD",
+    "location": "San Francisco, CA",
+    "type": "Internship",
+    "mode": "10 weeks",
+    "skills": [
+      "SQL",
+      "Python",
+      "Statistics",
+      "Machine Learning"
+    ],
+    "description": "Work on product analytics in the decision science team. The internship is planned for summer 2027. Check degree requirements and office attendance.",
+    "url": "https://job-boards.greenhouse.io/gofundme/jobs/8380488",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "6152695004",
+    "company": "Figma",
+    "title": "Software Engineer Intern (Summer 2027)",
+    "location": "London, UK",
+    "type": "Internship",
+    "mode": "Summer 2027",
+    "skills": [
+      "Software Engineering",
+      "Infrastructure",
+      "Backend"
+    ],
+    "description": "Choose a product or platform engineering area and build features with a mentor. Check your dates against the London summer intake.",
+    "url": "https://job-boards.greenhouse.io/figma/jobs/6152695004",
+    "source": "Snapshot",
+    "date": ""
+  },
+  {
+    "id": "7847134003",
+    "company": "Enterpret",
+    "title": "Software Engineering Intern, Backend",
+    "location": "Bengaluru, India",
+    "type": "Internship",
+    "mode": "On-site",
+    "skills": [
+      "Backend",
+      "Software Engineering",
+      "AI"
+    ],
+    "description": "Build backend features for customer intelligence. The posting asks for a prior relevant internship and availability in the Bengaluru office.",
+    "url": "https://job-boards.greenhouse.io/enterpret/jobs/7847134003",
+    "source": "Snapshot",
+    "date": ""
+  }
+]

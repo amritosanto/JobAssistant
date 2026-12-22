@@ -1,0 +1,19 @@
+{
+  "name": "jobassistant-browser-tools",
+  "private": true,
+  "dependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "@mlc-ai/web-llm": "0.2.80",
+    "@tesseract.js-data/ben": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/hin": "1.0.0",
+    "esbuild": "0.27.3",
+    "fflate": "0.8.2",
+    "jsdom": "26.1.0",
+    "pdfjs-dist": "5.4.624",
+    "pdfkit": "0.17.2",
+    "prettier": "3.5.3",
+    "simple-icons": "13.21.0",
+    "tesseract.js": "6.0.1"
+  }
+}
